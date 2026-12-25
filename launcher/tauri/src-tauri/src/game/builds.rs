@@ -23,24 +23,6 @@ pub const UPDATE_CPKS: [&str; 4] = [
     "enUS_Patch2.cpk",
 ];
 
-/// Only executables compiled with the optional PC features register this cvar.
-pub(crate) const EXTRAS_MARKER: &[u8] = b"pc_use_saved_render_scale";
-
-/// Only executables with the Shadow renderer register this cvar (every build since
-/// it became part of the normal build; none from releases before it).
-pub(crate) const SHADOW_MARKER: &[u8] = b"shadow_renderer_only";
-
-/// Source file of the Shadow renderer, to tell from a source tree.
-const SHADOW_SOURCE: &str = "port/src/experiments/shadow_renderer.cpp";
-
-/// Only executables with the Button Icons option (`--pc_button_glyphs`) register
-/// this cvar; releases before it do not.
-pub(crate) const GLYPHS_MARKER: &[u8] = b"pc_button_glyphs";
-
-/// Source file that defines that cvar, to tell from a source tree without
-/// reading its executables.
-const GLYPHS_SOURCE: &str = "port/src/features/pc_features.cpp";
-
 /// Id suffix of builds from a standalone launcher's Development sources.
 pub(crate) const DEVELOPMENT_SUFFIX: &str = "-development";
 
@@ -50,17 +32,13 @@ pub struct Build {
     pub id: String,
     pub label: String,
     pub update: bool,
-    /// Launch with `--extra_features`. An executable that carries the features
+    /// Launch with `--pc.extra_features`. An executable that carries the features
     /// is offered twice, with and without this, so the plain game stays one click away.
     pub extras: bool,
     /// Built by a standalone launcher from its Development sources (its own commit)
     /// rather than the stable release. These keep their own save folders.
     pub development: bool,
-    /// The Shadow renderer can be chosen: the executable has it and its shader
-    /// converter (XenosRecomp) is staged beside it.
-    pub shadow: bool,
-    /// The executable takes `--pc_button_glyphs` (extras builds from releases
-    /// before Button Icons do not).
+    pub basic: bool,
     pub glyphs: bool,
     pub executable: PathBuf,
     /// Release installs pair the executable with the game folder beside it.
@@ -84,7 +62,7 @@ pub(crate) fn make_build(update: bool, extras: bool, executable: PathBuf, game_d
         update,
         extras,
         development: false,
-        shadow: false,
+        basic: false,
         glyphs: false,
         executable,
         game_dir,
@@ -113,42 +91,6 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(&data)))
 }
 
-/// What an executable was compiled with, as read from the executable itself or,
-/// for a source tree, from its sources.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Markers {
-    pub extras: bool,
-    /// Has the Shadow renderer (whether its converter is staged is checked apart).
-    pub shadow: bool,
-    pub glyphs: bool,
-}
-
-pub(crate) fn executable_markers(executable: &Path) -> Markers {
-    let has = |data: &[u8], marker: &[u8]| data.windows(marker.len()).any(|w| w == marker);
-    fs::read(executable)
-        .map(|data| Markers {
-            extras: has(&data, EXTRAS_MARKER),
-            shadow: has(&data, SHADOW_MARKER),
-            glyphs: has(&data, GLYPHS_MARKER),
-        })
-        .unwrap_or_default()
-}
-
-/// The tree's sources define the Button Icons option.
-fn tree_has_glyphs(root: &Path) -> bool {
-    fs::read_to_string(root.join(GLYPHS_SOURCE)).is_ok_and(|text| text.contains("pc_button_glyphs"))
-}
-
-/// The shader converter the Shadow renderer runs, staged beside the executable
-/// (scripts/shader_converter.py).
-pub(crate) fn converter_staged(executable: &Path, platform: Platform) -> bool {
-    let name = match platform {
-        Platform::Windows => "XenosRecomp.exe",
-        Platform::Linux | Platform::MacOs => "XenosRecomp",
-    };
-    executable.parent().is_some_and(|dir| dir.join("xenosrecomp").join(name).is_file())
-}
-
 /// Adds the builds an executable offers: plain, and with extras when it was
 /// compiled with the optional PC features. Earlier entries win a duplicate.
 /// `label` is appended to the variant's label, e.g. " (beta-1.4)"; `development`
@@ -156,15 +98,15 @@ pub(crate) fn converter_staged(executable: &Path, platform: Platform) -> bool {
 pub(crate) fn push_builds(
     builds: &mut Vec<Build>,
     update: bool,
-    markers: Markers,
+    basic: bool,
     executable: &Path,
     game_dir: Option<&Path>,
     label: &str,
     development: bool,
 ) {
     for extras in [false, true] {
-        if (extras && !markers.extras)
-            || builds.iter().any(|b| b.update == update && b.extras == extras && b.development == development)
+        if (extras && basic)
+            || builds.iter().any(|b| b.basic == basic && b.update == update && b.extras == extras && b.development == development)
         {
             continue;
         }
@@ -174,9 +116,13 @@ pub(crate) fn push_builds(
             executable.to_path_buf(),
             game_dir.map(Path::to_path_buf),
         );
+        if basic {
+            build.id += "-plain";
+            build.label += " (Basic)";
+        }
         build.label += label;
-        build.glyphs = extras && markers.glyphs;
-        build.shadow = markers.shadow;
+        build.basic = basic;
+        build.glyphs = extras;
         if development {
             build.id += DEVELOPMENT_SUFFIX;
             build.development = true;
@@ -194,43 +140,21 @@ pub struct SourceTree<'a> {
     pub development: bool,
 }
 
-/// The builds compiled in one source tree: every
-/// `port/out/build/<platform>-amd64[-update][-plain]-<config>` variant (`-plain` was
-/// compiled without the extras). Folders of the retired `-experimental` profile are
-/// not listed: every build has the Shadow renderer now.
+/// Only search the isolated 0.15.0 output directories.
 fn discover_tree(builds: &mut Vec<Build>, platform: Platform, root: &Path, label: &str, development: bool) {
-    let glyphs = tree_has_glyphs(root);
-    let shadow_source = root.join(SHADOW_SOURCE).is_file();
-    let variants = [(false, false), (true, false), (false, true), (true, true)];
-    for (update, plain) in variants {
-        // Update builds compiled before the rename live in `…-tu2-…` directories.
-        let flavours: &[&str] = if update { &["-update", "-tu2"] } else { &[""] };
-        let found = flavours.iter().find_map(|flavour| {
-            let mut name = platform.build_prefix().to_string() + flavour;
-            if plain {
-                name += "-plain";
+    for (update, suffix) in [(false, ""), (true, "-update")] {
+        let dir = root.join("port/out/build")
+            .join(format!("{}-basic{suffix}-015", platform.build_prefix()));
+        for (basic, folder) in [(false, dir.join("normal")), (true, dir)] {
+            let exe = folder.join(platform.executable());
+            if exe.is_file() {
+                push_builds(builds, update, basic, &exe, None, label, development);
             }
-            ["relwithdebinfo", "release", "debug"].iter().find_map(|config| {
-                let exe = root
-                    .join("port/out/build")
-                    .join(format!("{name}-{config}"))
-                    .join(platform.executable());
-                exe.is_file().then_some(exe)
-            })
-        });
-        if let Some(exe) = found {
-            let shadow = shadow_source && converter_staged(&exe, platform);
-            let markers = Markers { extras: !plain, shadow, glyphs };
-            push_builds(builds, update, markers, &exe, None, label, development);
         }
     }
 }
 
-/// Finds game builds for `platform`. A release install keeps one executable
-/// beside the launcher and its game folder; its update flavour is read from that
-/// folder's Default.xex and what it carries from the executable itself. A source
-/// checkout is found from `search_from` upwards and offers every build in it. A
-/// standalone launcher lists what `trees` say from each fetched source tree.
+/// A packaged executable must include the version and variant file from port/basic.
 pub fn discover_builds(
     platform: Platform,
     launcher_dir: &Path,
@@ -240,11 +164,15 @@ pub fn discover_builds(
     let mut builds = Vec::new();
     let installed = launcher_dir.join(platform.executable());
     if installed.is_file() {
+        let marker = fs::read_to_string(launcher_dir.join("rexglue-0.15.0")).unwrap_or_default();
         let game = launcher_dir.join("game");
-        let update = sha256_file(&update_layout(&game).1).is_ok_and(|h| h == USA_UPDATE_HASH);
-        let mut markers = executable_markers(&installed);
-        markers.shadow &= converter_staged(&installed, platform);
-        push_builds(&mut builds, update, markers, &installed, Some(&game), "", false);
+        match marker.trim() {
+            variant @ ("base" | "base-basic" | "update" | "update-basic") => {
+                push_builds(&mut builds, variant.starts_with("update"), variant.ends_with("-basic"),
+                    &installed, Some(&game), "", false);
+            }
+            _ => {}
+        }
     }
     if let Some(root) = repository_root(search_from) {
         discover_tree(&mut builds, platform, &root, "", false);
@@ -382,138 +310,31 @@ mod tests {
     }
 
     #[test]
-    fn discovers_source_builds_by_variant_and_prefers_relwithdebinfo() {
-        let root = scratch("discover");
-        fs::create_dir_all(root.join("port")).unwrap();
-        fs::write(root.join("port/CMakeLists.txt"), "").unwrap();
-        for dir in [
-            "linux-amd64-relwithdebinfo",
-            "linux-amd64-update-plain-release",
-            "linux-amd64-update-plain-relwithdebinfo",
-            "win-amd64-relwithdebinfo",
-        ] {
-            let path = root.join("port/out/build").join(dir);
-            fs::create_dir_all(&path).unwrap();
-            fs::write(
-                path.join(if dir.starts_with("win") {
-                    "diablo3.exe"
-                } else {
-                    "diablo3"
-                }),
-                "",
-            )
-            .unwrap();
+    fn only_discovers_015_hosts_and_keeps_basic_separate() {
+        let root = scratch("discover015");
+        let out = root.join("port/out/build");
+        for name in ["linux-amd64-relwithdebinfo", "linux-basic-015", "linux-basic-015/normal",
+                     "linux-basic-update-015/normal"] {
+            fs::create_dir_all(out.join(name)).unwrap();
+            fs::write(out.join(name).join("diablo3"), "").unwrap();
         }
-        let builds = discover_builds(
-            Platform::Linux,
-            &root.join("launcher"),
-            &[root.join("launcher/tauri")], &[]);
-        let ids: Vec<_> = builds.iter().map(|b| b.id.as_str()).collect();
-        // The full build is offered with and without extras; the plain update build only without.
-        assert_eq!(ids, ["base", "extras", "update"]);
-        assert_eq!(builds[0].executable, builds[1].executable);
-        assert!(builds[2]
-            .executable
-            .ends_with("linux-amd64-update-plain-relwithdebinfo/diablo3"));
-        let windows = discover_builds(Platform::Windows, &root, std::slice::from_ref(&root), &[]);
-        assert_eq!(windows.len(), 2);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn macos_finds_its_architecture_folders_with_the_shadow_converter() {
-        let root = scratch("discover-macos");
-        fs::create_dir_all(root.join("port/src/experiments")).unwrap();
         fs::write(root.join("port/CMakeLists.txt"), "").unwrap();
-        fs::write(root.join("port/src/experiments/shadow_renderer.cpp"), "").unwrap();
-        let prefix = Platform::MacOs.build_prefix();
-        assert!(prefix == "macos-arm64" || prefix == "macos-x86_64");
-        for name in [format!("{prefix}-update-relwithdebinfo"), "linux-amd64-relwithdebinfo".into()] {
-            let dir = root.join("port/out/build").join(name);
-            fs::create_dir_all(dir.join("xenosrecomp")).unwrap();
-            fs::write(dir.join("diablo3"), "").unwrap();
-            fs::write(dir.join("xenosrecomp/XenosRecomp"), "").unwrap();
-        }
-        let builds = discover_builds(Platform::MacOs, &root, std::slice::from_ref(&root), &[]);
-        let listed: Vec<_> = builds.iter().map(|b| (b.id.as_str(), b.shadow)).collect();
-        assert_eq!(listed, [("update", true), ("update-extras", true)], "Linux folders are not listed");
-        assert!(builds[0].executable.ends_with(format!("{prefix}-update-relwithdebinfo/diablo3")));
-        fs::remove_dir_all(root).unwrap();
+        let builds = discover_builds(Platform::Linux, &root, &[root.clone()], &[]);
+        assert_eq!(builds.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
+            ["base", "extras", "base-plain", "update", "update-extras"]);
+        assert!(builds[2].executable.ends_with("linux-basic-015/diablo3"));
+        assert!(builds[1].glyphs);
     }
 
     #[test]
-    fn update_builds_from_before_the_rename_are_still_discovered() {
-        let root = scratch("discover-legacy");
-        fs::create_dir_all(root.join("port")).unwrap();
-        fs::write(root.join("port/CMakeLists.txt"), "").unwrap();
-        let old = root.join("port/out/build/linux-amd64-tu2-relwithdebinfo");
-        fs::create_dir_all(&old).unwrap();
-        fs::write(old.join("diablo3"), "").unwrap();
-        let builds = discover_builds(Platform::Linux, &root, std::slice::from_ref(&root), &[]);
-        assert_eq!(builds.len(), 2, "update, and update with extras");
-        assert!(builds[0].update && builds[0].executable.starts_with(&old));
-        // A rebuilt update directory wins over the old one.
-        let new = root.join("port/out/build/linux-amd64-update-relwithdebinfo");
-        fs::create_dir_all(&new).unwrap();
-        fs::write(new.join("diablo3"), "").unwrap();
-        let builds = discover_builds(Platform::Linux, &root, std::slice::from_ref(&root), &[]);
-        assert!(builds[0].executable.starts_with(&new));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn shadow_is_offered_where_its_converter_is_staged_and_old_experimental_builds_are_gone() {
-        let root = scratch("discover-shadow");
-        fs::create_dir_all(root.join("port/src/experiments")).unwrap();
-        fs::write(root.join("port/CMakeLists.txt"), "").unwrap();
-        fs::write(root.join("port/src/experiments/shadow_renderer.cpp"), "").unwrap();
-        for name in ["linux-amd64-update-relwithdebinfo", "linux-amd64-relwithdebinfo", "linux-amd64-update-experimental-relwithdebinfo"] {
-            let dir = root.join("port/out/build").join(name);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("diablo3"), "").unwrap();
-        }
-        // Only the update build has its converter beside it.
-        let staged = root.join("port/out/build/linux-amd64-update-relwithdebinfo/xenosrecomp");
-        fs::create_dir_all(&staged).unwrap();
-        fs::write(staged.join("XenosRecomp"), "").unwrap();
-        let builds = discover_builds(Platform::Linux, &root, std::slice::from_ref(&root), &[]);
-        let listed: Vec<_> = builds.iter().map(|b| (b.id.as_str(), b.shadow, b.development)).collect();
-        assert_eq!(
-            listed,
-            [("base", false, false), ("extras", false, false), ("update", true, false), ("update-extras", true, false)],
-            "the old -experimental folder is not listed"
-        );
-        fs::remove_dir_all(&root).unwrap();
-        // A release install says so itself, and needs the converter beside it too.
-        let root = scratch("release-shadow");
-        fs::write(root.join("diablo3"), b"..shadow_renderer_only..").unwrap();
-        assert!(discover_builds(Platform::Linux, &root, &[], &[]).iter().all(|b| !b.shadow));
-        fs::create_dir_all(root.join("xenosrecomp")).unwrap();
-        fs::write(root.join("xenosrecomp/XenosRecomp"), "").unwrap();
-        assert!(discover_builds(Platform::Linux, &root, &[], &[]).iter().all(|b| b.shadow));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn release_install_detects_extras_from_the_executable() {
-        let root = scratch("release");
-        fs::write(root.join("diablo3"), b"...pc_use_saved_render_scale...").unwrap();
-        let builds = discover_builds(Platform::Linux, &root, &[], &[]);
-        assert_eq!(builds.len(), 2);
-        assert!(!builds[0].extras && builds[1].extras && !builds[1].update);
-        assert!(!builds[1].glyphs, "a release from before Button Icons");
-        fs::write(root.join("diablo3"), b"...pc_use_saved_render_scale...pc_button_glyphs...").unwrap();
-        let builds = discover_builds(Platform::Linux, &root, &[], &[]);
-        assert!(!builds[0].glyphs && builds[1].glyphs, "only the extras build offers Button Icons");
-        assert_eq!(
-            builds[0].game_dir.as_deref(),
-            Some(root.join("game").as_path())
-        );
-        fs::write(root.join("diablo3"), b"plain").unwrap();
-        let builds = discover_builds(Platform::Linux, &root, &[], &[]);
+    fn packaged_build_requires_015_marker() {
+        let root = scratch("packaged015");
+        fs::write(root.join("diablo3.exe"), "pc_use_saved_render_scale").unwrap();
+        assert!(discover_builds(Platform::Windows, &root, &[], &[]).is_empty());
+        fs::write(root.join("rexglue-0.15.0"), "update-basic").unwrap();
+        let builds = discover_builds(Platform::Windows, &root, &[], &[]);
         assert_eq!(builds.len(), 1);
-        assert!(!builds[0].extras);
-        fs::remove_dir_all(root).unwrap();
+        assert_eq!(builds[0].id, "update-plain");
     }
 
     #[test]
@@ -536,14 +357,7 @@ mod tests {
         fs::write(game.join("update").join("Default.xex"), b"x").unwrap();
         assert_eq!(update_layout(&game).0, game.join("update"), "the new name wins");
 
-        let data = root.join("data");
-        fs::create_dir_all(data.join("souls-of-the-reaper-tu2")).unwrap();
-        let old = default_folders(Platform::Linux, &root, &data);
-        assert!(old.user_data_root_update.ends_with("souls-of-the-reaper-tu2"));
-        fs::create_dir_all(data.join("souls-of-the-reaper-update")).unwrap();
-        let new = default_folders(Platform::Linux, &root, &data);
-        assert!(new.user_data_root_update.ends_with("souls-of-the-reaper-update"));
         fs::create_dir_all(root.join("game-tu2")).unwrap();
-        assert_eq!(default_folders(Platform::Linux, &root, &data).game_dir_update, root.join("game-tu2"));
+        assert_eq!(default_folders(Platform::Linux, &root, &root).game_dir_update, root.join("game-tu2"));
     }
 }

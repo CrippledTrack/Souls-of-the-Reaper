@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tick, BUILDS, DEVELOPMENT_BUILD, TOOLS_OK, tauriPage } from './harness.mjs';
 
-test('The shader converter is listed like the SDK and downloaded under the same approval', async () => {
+test('Only the pinned SDK is checked even if an old report includes a converter', async () => {
   const missing = { ...TOOLS_OK, converter: { installed: false, commit: '990d03b28a27b50277ee5d8d942e1c5f873869d1' } };
   const { doc, click, calls } = tauriPage({
     settings: { buildIso: '/isos/d3.iso' },
@@ -12,22 +12,12 @@ test('The shader converter is listed like the SDK and downloaded under the same 
   click(doc.getElementById('setupBtn'));
   click(doc.getElementById('openBuild'));
   await tick();
-  assert.match(doc.getElementById('toolList').textContent, /✗ Shader converter \(XenosRecomp, pinned 990d03b2\)/);
+  assert.match(doc.getElementById('toolList').textContent, /ReXGlue SDK 0\.15\.0/);
+  assert.doesNotMatch(doc.getElementById('toolList').textContent, /XenosRecomp/);
   click(doc.getElementById('startBuild'));
   await tick(); await tick();
-  assert.equal(doc.getElementById('sdkPrompt').hidden, false);
-  assert.match(doc.getElementById('sdkPromptText').textContent, /shader converter \(XenosRecomp, commit 990d03b2\)/);
-  click(doc.getElementById('sdkYes'));
-  await tick(); await tick();
-  const { request } = calls.find(c => c.command === 'start_build').args;
-  assert.equal(request.downloadSdk, true, 'one approval for both');
-  assert.equal(request.channel, 'stable');
-  // Older sources (a stable release from before) do not report a converter.
-  const old = tauriPage({ settings: { buildIso: '/isos/d3.iso' }, responses: { check_build_tools: () => ({ ...TOOLS_OK, converter: null }) } });
-  old.click(old.doc.getElementById('setupBtn'));
-  old.click(old.doc.getElementById('openBuild'));
-  await tick();
-  assert.doesNotMatch(old.doc.getElementById('toolList').textContent, /Shader converter/);
+  assert.equal(doc.getElementById('sdkPrompt').hidden, true);
+  assert.equal(calls.find(c => c.command === 'start_build').args.request.downloadSdk, false);
 });
 
 test('A standalone launcher builds stable or Development, and selects a finished Development build', async () => {
@@ -77,11 +67,11 @@ test('Building streams progress, saves inputs and adds the new build to Game Ver
   await tick();
   assert.equal(doc.getElementById('buildTitleUpdate').value, '/isos/title-update');
   assert.equal(doc.getElementById('optUpdate').checked, true, 'choosing a title update selects it');
-  assert.match(doc.getElementById('buildSummary').textContent, /^Will compile: Base and Update\./);
+  assert.match(doc.getElementById('buildSummary').textContent, /^Will compile: Update\./);
   click(doc.getElementById('startBuild'));
   await tick();
   const { request, settings } = calls.find(c => c.command === 'start_build').args;
-  assert.deepEqual(JSON.parse(JSON.stringify(request)), { iso: '/isos/d3.iso', titleUpdate: '/isos/title-update', cmake: '', variants: ['base', 'update'], downloadSdk: false, downloadSources: false, channel: 'stable' });
+  assert.deepEqual(JSON.parse(JSON.stringify(request)), { iso: '/isos/d3.iso', titleUpdate: '/isos/title-update', cmake: '', variants: ['update'], downloadSdk: false, downloadSources: false, channel: 'stable' });
   assert.equal(settings.buildIso, '/isos/d3.iso');
   assert.equal(doc.getElementById('playBtn').disabled, true);
   assert.equal(doc.getElementById('cancelBuild').hidden, false);
@@ -137,9 +127,9 @@ test('The Build panel asks what to build and summarises it', () => {
   assert.equal(doc.getElementById('optBase'), null, 'Base is not a separate choice');
   assert.match(summary(), /^Will compile: Base\.$/);
   tick1(doc, doc.getElementById('optUpdate'), true);
-  assert.match(summary(), /^Will compile: Base and Update\. The update runs on top of the base game/);
+  assert.match(summary(), /^Will compile: Update\. The update runs on top of the base game/);
   tick1(doc, doc.getElementById('optExtras'), false);
-  assert.match(summary(), /^Will compile: Base and Update \(no extras\)\./);
+  assert.match(summary(), /^Will compile: Update \(no extras\)\./);
 });
 
 test('Choosing a title update package selects the update build', () => {
@@ -150,13 +140,13 @@ test('Choosing a title update package selects the update build', () => {
   assert.equal(doc.getElementById('optUpdate').checked, true);
 });
 
-test('Build requests carry the matching variants, with Base along with the update', async () => {
+test('Build requests carry the matching variant: only the update when it is ticked', async () => {
   const { doc, click, calls } = tauriPage({ builds: [], responses: { start_build: async () => [] } });
   tick1(doc, doc.getElementById('optUpdate'), true);
   tick1(doc, doc.getElementById('optExtras'), false);
   click(doc.getElementById('startBuild'));
   await tick(); await tick();
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c => c.command === 'start_build').args.request.variants)), ['base-plain', 'update-plain']);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c => c.command === 'start_build').args.request.variants)), ['update-plain']);
 });
 
 test('update already installed opens the Build panel on the update', () => {
@@ -336,7 +326,7 @@ test('A stale SDK is shown as needing a rebuild and asks before it is rebuilt', 
   const report = { ready: true, tools: [TOOL('git', true)], sdk: { ...SDK(false), stale: true } };
   const { doc, click, calls } = tauriPage({ builds: [], responses: { check_build_tools: () => report, start_build: async () => [] } });
   await tick();
-  assert.match(doc.getElementById('toolList').textContent, /another version or patch set/);
+  assert.match(doc.getElementById('toolList').textContent, /another SDK revision/);
   click(doc.getElementById('startBuild'));
   await tick(); await tick();
   assert.match(doc.getElementById('sdkPromptText').textContent, /rebuild of the ReXGlue SDK/);
@@ -380,6 +370,8 @@ test('After a build the best of what was built is selected: update over base, ex
     const p = tauriPage({ builds: [], settings: { buildIso: '/isos/d3.iso' },
       responses: { start_build: async ({ request }) => {
         const all = [
+          { id: 'base-plain', basic: true, label: 'Base (Basic)', update: false, extras: false, executable: '/basic' },
+          { id: 'update-plain', basic: true, label: 'Update (Basic)', update: true, extras: false, executable: '/basic-update' },
           { id: 'base', label: 'Base', update: false, extras: false, executable: '/b' },
           { id: 'extras', label: 'Base + Extras', update: false, extras: true, executable: '/b' },
           { id: 'update', label: 'Update', update: true, extras: false, executable: '/u' },
@@ -395,7 +387,14 @@ test('After a build the best of what was built is selected: update over base, ex
     return p.row('Game Version').value;
   };
   assert.equal(await run(true, true), 'Update + Extras');
-  assert.equal(await run(true, false), 'Update', 'built without the extras: the plain update');
+  assert.equal(await run(true, false), 'Update (Basic)', 'built without the extras: the plain update');
   assert.equal(await run(false, true), 'Base + Extras');
-  assert.equal(await run(false, false), 'Base');
+  assert.equal(await run(false, false), 'Base (Basic)');
+});
+
+test('Standalone skips a stable release that predates 0.15.0', async () => {
+  const p = tauriPage({ builds: [], caps: { standalone: true, canBuildStable: false, canBuildDevelopment: true } });
+  await tick();
+  assert.equal(p.doc.getElementById('versionRow').hidden, true);
+  assert.equal(p.calls.find(c => c.command === 'check_build_tools').args.channel, 'development');
 });

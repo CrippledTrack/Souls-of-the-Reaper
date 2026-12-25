@@ -1,0 +1,26 @@
+# Both the stock and shared builds compile the same version-specific PC hooks.
+function(souls_configure_pc target variant xex)
+    set(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    set(features "${root}/../src/features")
+    include("${features}/versions/load_version.cmake")
+    set(profile base)
+    if(variant STREQUAL "update")
+        set(profile update-usa)
+        target_compile_definitions(${target} PRIVATE SOULS_TITLE_UPDATE=1)
+    endif()
+    set(headers "${CMAKE_CURRENT_BINARY_DIR}/souls_generated/${variant}")
+    souls_load_feature_version(${profile} header expected_hash hooks "${headers}")
+    file(SHA256 "${xex}" actual_hash)
+    if(NOT actual_hash STREQUAL expected_hash)
+        message(FATAL_ERROR "PC feature profile ${profile} does not match the selected executable")
+    endif()
+    execute_process(COMMAND git rev-parse --short=8 HEAD WORKING_DIRECTORY "${root}"
+        OUTPUT_VARIABLE commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND git describe --tags --exact-match HEAD WORKING_DIRECTORY "${root}"
+        OUTPUT_VARIABLE tag OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    target_sources(${target} PRIVATE "${features}/pc_features.cpp")
+    target_include_directories(${target} PRIVATE "${root}" "${features}" "${headers}")
+    target_compile_definitions(${target} PRIVATE SOULS_REXGLUE_015=1 SOULS_ENABLE_EXTRA_FEATURES=1)
+    set_source_files_properties("${features}/pc_features.cpp" PROPERTIES COMPILE_DEFINITIONS
+        "SOULS_BUILD_TAG=\"${tag}\";SOULS_BUILD_COMMIT=\"${commit}\"")
+endfunction()

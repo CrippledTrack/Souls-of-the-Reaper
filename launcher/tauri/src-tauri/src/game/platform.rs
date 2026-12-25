@@ -5,8 +5,6 @@
 pub enum Platform {
     Windows,
     Linux,
-    /// Apple Silicon (or Intel); the game draws with the Shadow renderer only,
-    /// through MoltenVK.
     MacOs,
 }
 
@@ -32,8 +30,8 @@ impl Platform {
     /// the launcher looks for builds of its own architecture.
     pub(crate) fn build_prefix(self) -> &'static str {
         match self {
-            Platform::Windows => "win-amd64",
-            Platform::Linux => "linux-amd64",
+            Platform::Windows => "win",
+            Platform::Linux => "linux",
             Platform::MacOs if cfg!(target_arch = "x86_64") => "macos-x86_64",
             Platform::MacOs => "macos-arm64",
         }

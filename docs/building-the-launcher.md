@@ -1,8 +1,21 @@
 # Building the launcher
 
-The launcher is a Tauri app (Rust host + WebView page) in [`launcher/tauri/`](../launcher/tauri/README.md). It runs on Windows, Linux and macOS (Apple Silicon; the game runs there with the Shadow renderer only). (The earlier PowerShell/WebView2 `Launcher.ps1` has been removed.)
+## Native Iced launcher
 
-## Build
+For local development, run the [native Rust launcher](../launcher/iced/README.md)
+from the repository root.
+
+```sh
+cargo run --locked --manifest-path launcher/iced/Cargo.toml
+```
+
+Both launchers use ReXGlue 0.15.0 and share settings. Linux supports game
+compilation and launch. Windows and macOS game builds are pending.
+
+## Tauri release launcher
+
+The existing release pipeline builds [the Tauri app](../launcher/tauri/README.md).
+The following instructions apply to that app.
 
 ### Requirements
 
@@ -40,9 +53,9 @@ right-click > Open).
 
 ### Where to run it
 
-- **Source checkout**: run it from anywhere inside the checkout. It finds `port/out/build/...` variants and offers **Build from disc image…** (in the ⚙ menu), which drives [`scripts/build_client.py`](../scripts/build_client.py) exactly as described in [Building the game](building-the-game.md). It needs Python, Git, CMake 3.25+, Ninja and Clang available (see that guide). On macOS that is the Xcode command line tools (Apple clang) plus `brew install cmake ninja vulkan-loader molten-vk`; it builds with [`scripts/build_macos.py`](../scripts/build_macos.py).
-- **No checkout**: a launcher built from a clean, pushed commit downloads the matching sources into the per-user data folder the first time you build (asking first) and builds from there; see [Without a checkout](../launcher/tauri/README.md#without-a-checkout). Set `SOTR_REPO` when building the launcher if `origin` is not the canonical repository.
-- **Release install**: place the Release executable beside `diablo3` / `diablo3.exe`. The build panel is not shown there.
+- **Linux checkout** — run the launcher inside the checkout. The Build panel uses [build_client.py](../scripts/build_client.py) with `--rexglue-015`. Install Python, Git, CMake 3.25+, Ninja and Clang as described in [Building the game](building-the-game.md).
+- **Standalone Linux** — see [Without a checkout](../launcher/tauri/README.md#without-a-checkout) for source selection. Set `SOTR_REPO` when building if `origin` is not the canonical repository.
+- **Packaged game** — keep the generated `rexglue-0.15.0` file and runtime libraries beside the game executable and launcher.
 
 How the page and host are laid out, and how launcher text is translated, is
 described in the launcher README: [Page layout](../launcher/tauri/README.md#page-layout)
@@ -57,7 +70,7 @@ cargo test --manifest-path src-tauri/Cargo.toml   # discovery, validation, argum
 
 ## Releasing a new stable version
 
-A launcher outside a checkout builds a stable release by default, and its own
+A standalone Linux launcher defaults to a compatible stable release, or its own
 commit when Development is chosen (see
 [Without a checkout](../launcher/tauri/README.md#without-a-checkout)). Which
 release is stable is embedded when the launcher is built:

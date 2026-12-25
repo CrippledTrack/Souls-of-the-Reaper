@@ -9,7 +9,6 @@ pub(crate) fn options() -> GameOptions {
         fps: 120,
         vsync: false,
         mnk_mouse: false,
-        present: "fsr".into(),
         res_scale: 2,
         fullscreen: Some(true),
         lang_id: 1,
@@ -19,12 +18,6 @@ pub(crate) fn options() -> GameOptions {
         glyphs: String::new(),
         backend: String::new(),
         video_driver: String::new(),
-        shadow: false,
-        shadow_height: 0,
-        shadow_native: false,
-        shadow_dynamic: false,
-        shadow_aspect: String::new(),
-        monitor: None,
     }
 }
 

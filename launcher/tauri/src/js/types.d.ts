@@ -28,10 +28,7 @@ export interface Build {
   extras: boolean;
   /** Built from a standalone launcher's Development sources (its own commit). */
   development?: boolean;
-  /** The Shadow renderer can be chosen (it is in the executable and its shader
-   * converter is staged beside it). */
-  shadow?: boolean;
-  /** Takes --pc_button_glyphs (releases before Button Icons do not). */
+  basic?: boolean;
   glyphs?: boolean;
   executable: string;
   gameDir?: string | null;
@@ -45,6 +42,7 @@ export interface Caps {
   builds: Build[];
   defaults: Record<string, string>;
   canBuild: boolean;
+  canBuildStable?: boolean;
   /** A standalone launcher can build Development (false when it was built from
    * modified or unknown sources, which it cannot fetch). */
   canBuildDevelopment?: boolean;
@@ -93,10 +91,6 @@ export interface UiState {
   fps: number;
   /** state.js FPS_VERSION when `fps` was saved; older saves are moved up one (migrateFps). */
   fpsVersion?: number;
-  /** D3D12 image scaling: 0 FSR, 1 CAS, 2 off. */
-  scale: number;
-  /** Vulkan image scaling: 0 off, 1 FSR, 2 CAS. */
-  vkscale: number;
   /** Internal resolution: -1 in-game, 0..2 for 1x..3x. */
   res: number;
   /** -1 in-game, 0 fullscreen, 1 windowed. */
@@ -105,22 +99,14 @@ export interface UiState {
   mouse: number;
   /** Button icons: 0 Xbox, 1 PlayStation, 2 auto. */
   glyphs: number;
-  /** Vulkan render path: 0 FSI, 1 Host, 2 Shadow. */
+  /** Vulkan render path: 0 FSI, 1 FBO. */
   vkpath: number;
   /** -1 auto, 0 off, 1 on. */
   vsyncMode: number;
-  /** Windows renderer: 0 D3D12, 1 Vulkan, 2 Shadow. */
+  /** Windows renderer: 0 D3D12, 1 Vulkan. */
   backend: number;
   /** Selected Build id. */
   build: string | null;
-  /** Shadow render resolution: -1 native, 0..3 presets, 9 custom. */
-  shres: number;
-  /** Shadow aspect ratio: -1 auto, else an index into SHADOW_ASPECTS. */
-  shaspect: number;
-  /** Custom Shadow render height in lines. */
-  shcustom: number;
-  /** Shadow dynamic resolution: 0 off, 1 on. */
-  shdyn: number;
 }
 
 export type SavedState = Partial<UiState> & { username?: string };
@@ -135,11 +121,6 @@ export interface MenuState extends UiState {
 
 /** Sent with Play (Rust: game::GameOptions). */
 export interface LaunchConfig {
-  shadow: boolean;
-  shadowNative: boolean;
-  shadowDynamic: boolean;
-  shadowHeight: number;
-  shadowAspect: string;
   build: string | null;
   vkPath: string;
   rtp: string;
@@ -149,7 +130,6 @@ export interface LaunchConfig {
   mnkMode: boolean;
   mnkMouse: boolean;
   glyphs: string;
-  present: string;
   resScale: number;
   fullscreen: boolean | null;
   lang: number;
@@ -172,9 +152,6 @@ export interface Tool {
 export interface ToolReport {
   tools: Tool[];
   sdk: Component;
-  /** The shader converter (XenosRecomp); absent for sources from before it was
-   * part of every build. */
-  converter?: Component | null;
   sources?: { repository: string; commit: string } | null;
   warnings?: HostText[];
   ready: boolean;
@@ -228,7 +205,7 @@ export interface Host {
 /** Rules derived from the caps and the menu state (state.js createRules). */
 export interface Rules {
   linux: boolean;
-  /** macOS: Vulkan through MoltenVK, Shadow renderer only. */
+  /** macOS uses Vulkan. */
   mac: boolean;
   /** Windows with both renderers in one executable: a Renderer row. */
   winVk(): boolean;
@@ -238,12 +215,7 @@ export interface Rules {
   extras(): boolean;
   /** The selected build offers Button Icons. */
   glyphs(): boolean;
-  /** The Shadow renderer may be offered for the selected build. */
-  shadowOk(): boolean;
-  /** The Shadow renderer is chosen. */
-  shadow(): boolean;
   fpsList(): number[];
-  customHeight(): number;
 }
 
 /** A local profile (Rust: game::Profile). */

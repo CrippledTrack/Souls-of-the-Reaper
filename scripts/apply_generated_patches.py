@@ -22,6 +22,53 @@ def write_source(path, text):
     temporary.replace(path)
 
 
+REGISTER_MARK = "// Rewritten by scripts/apply_generated_patches.py"
+_REGISTER_CALL = re.compile(r"^[ \t]*registrar->SetFunction\((0x[0-9A-Fa-f]+), (\w+)\);[ \t]*\n", re.M)
+_MAPPING_ENTRY = re.compile(r"^[ \t]*\{ (0x[0-9A-Fa-f]+), (\w+) \},[ \t]*$", re.M)
+
+
+def compact_registration(directory):
+    """Turn the generated *_register.cpp into a loop over the PPCFuncMappings table.
+
+    Codegen writes the registration function as one call per guest function: about
+    136,000 statements in a single body, which the optimizer needs over a minute for
+    (longer than every other source of the game put together takes on a 20-core machine).
+    *_init.cpp already holds the same (address, function) pairs as the PPCFuncMappings
+    table, so the function becomes a loop over that table. It is only rewritten when
+    the two lists are identical; anything unexpected leaves the file as generated.
+    Returns True when the file is (now) in the compact form.
+    """
+    registers = sorted(directory.glob("*_register.cpp"))
+    if len(registers) != 1:
+        return False
+    path = registers[0]
+    init = path.with_name(path.name.replace("_register.cpp", "_init.cpp"))
+    text = read_source(path)
+    if REGISTER_MARK in text:
+        return True
+    calls = _REGISTER_CALL.findall(text)
+    if not calls or not init.is_file():
+        return False
+    first = _REGISTER_CALL.search(text)
+    last = None
+    for last in _REGISTER_CALL.finditer(text):
+        pass
+    # Every statement between the first and the last call must itself be a call.
+    if _REGISTER_CALL.sub("", text[first.start():last.end()]).strip():
+        return False
+    init_text = read_source(init)
+    table = init_text.find("PPCFuncMapping PPCFuncMappings[] = {")
+    if table < 0 or _MAPPING_ENTRY.findall(init_text, table) != calls:
+        return False
+    loop = (f"  {REGISTER_MARK}: the same {len(calls)} functions,\n"
+            "  // in the same order, as one call each (see compact_registration there).\n"
+            "  for (const PPCFuncMapping* mapping = PPCFuncMappings; mapping->host; ++mapping) {\n"
+            "    registrar->SetFunction(static_cast<uint32_t>(mapping->guest), mapping->host);\n"
+            "  }\n")
+    write_source(path, text[:first.start()] + loop + text[last.end():])
+    return True
+
+
 def patch_generated(directory, title_update=None):
     replacements = {
         "sub_831583B0": (ROOT / "port/title_updates/setjmp.cpp.in").read_text().strip(),
@@ -85,6 +132,7 @@ DEFINE_REX_FUNC(sub_82632E00) {
     for path, text in edits.items():
         if read_source(path) != text:
             write_source(path, text)
+    compact_registration(directory)
 
 
 def main():

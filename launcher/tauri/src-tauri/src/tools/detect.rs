@@ -370,10 +370,10 @@ pub fn detect(platform: Platform, repo: &Path, cmake_choice: &str) -> ToolReport
         warnings.push(msg!("warn.diskSpace", free = format!("{:.1}", free as f64 / (1u64 << 30) as f64)));
     }
 
-    let (sdk, converter) = python
+    let sdk = python
         .as_deref()
         .and_then(|p| sdk_status_from_script(p, repo))
-        .unwrap_or_else(|| (sdk_status(platform, repo), None));
+        .unwrap_or_else(|| sdk_status(platform, repo));
     let ready = tools.iter().all(|t| t.found);
     ToolReport {
         warnings,
@@ -381,7 +381,6 @@ pub fn detect(platform: Platform, repo: &Path, cmake_choice: &str) -> ToolReport
         winget: platform == Platform::Windows && tools.iter().any(|t| !t.found) && winget_available(),
         tools,
         sdk,
-        converter,
         sources: None,
         path_dirs,
     }

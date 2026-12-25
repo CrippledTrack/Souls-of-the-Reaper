@@ -1,0 +1,11 @@
+# USA update relocation of the switch described in base-switch.toml.
+[[switch_tables]]
+address = 0x82D705BC
+register = 10
+labels = [
+    0x82D70644, 0x82D70650, 0x82D7065C, 0x82D70668,
+    0x82D70674, 0x82D70680, 0x82D7068C, 0x82D70698,
+    0x82D706A8, 0x82D705C0, 0x82D705C0, 0x82D705C0,
+    0x82D705C0, 0x82D705C0, 0x82D705C0, 0x82D705C0,
+    0x82D706BC,
+]

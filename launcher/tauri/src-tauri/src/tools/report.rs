@@ -43,10 +43,6 @@ pub struct Sources {
 pub struct ToolReport {
     pub tools: Vec<Tool>,
     pub sdk: Sdk,
-    /// The Shadow renderer's shader converter (XenosRecomp), a pinned component the
-    /// build fetches and builds once like the SDK. None for sources from before it
-    /// was part of every build (they do not report it).
-    pub converter: Option<Sdk>,
     /// Set by the host when the sources are missing; detect() leaves it empty.
     pub sources: Option<Sources>,
     /// Problems that do not block Build but may make it fail later.

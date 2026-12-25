@@ -2,7 +2,7 @@
 # optional PC features compile against. This is the only place version-specific
 # guest addresses live: adding a game build means adding one JSON file here.
 #
-#   souls_load_feature_version(<id> <out_header> <out_hash> <out_symbols>)
+#   souls_load_feature_version(<id> <out_header> <out_hash> <out_symbols> [output_directory])
 #
 # Sets <out_hash> to the expected Default.xex SHA-256 and <out_symbols> to the
 # guest function symbols the generated code must contain.
@@ -83,7 +83,11 @@ function(souls_load_feature_version id out_header out_hash out_symbols)
     endforeach()
     string(APPEND _h "} // namespace d3::features::version\n")
 
-    set(_out "${CMAKE_CURRENT_BINARY_DIR}/souls_generated/pc_features_version.h")
+    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/souls_generated")
+    if(ARGC GREATER 4)
+        set(_dir "${ARGV4}")
+    endif()
+    set(_out "${_dir}/pc_features_version.h")
     file(WRITE "${_out}.tmp" "${_h}")
     file(COPY_FILE "${_out}.tmp" "${_out}" ONLY_IF_DIFFERENT)
     file(REMOVE "${_out}.tmp")

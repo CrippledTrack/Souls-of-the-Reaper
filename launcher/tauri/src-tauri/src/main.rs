@@ -72,6 +72,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let update = game::update_installed(&builds, &settings, &defaults);
     game::apply_default_build(&mut settings.ui_state, &builds, update);
 
+    let stable_015 = env!("SOTR_STABLE_015") == "1";
+    let development = fetched.as_ref().is_some_and(|f| f.development.is_some());
     let caps = Caps {
         platform: platform.name(),
         backends: match platform {
@@ -80,18 +82,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         },
         builds: &builds,
         defaults: &defaults,
-        can_build: repo.as_ref().is_some_and(|r| r.join("scripts/build_client.py").is_file())
-            || (repo.is_none() && fetched.is_some()),
-        can_build_development: fetched.as_ref().is_some_and(|f| f.development.is_some()),
+        can_build: platform == Platform::Linux && match &repo {
+            Some(root) => root.join("scripts/build_client.py").is_file() && root.join("scripts/rexglue_basic.py").is_file(),
+            None => fetched.is_some() && (stable_015 || development),
+        },
+        can_build_stable: stable_015,
+        can_build_development: platform == Platform::Linux && development,
         update_installed: update,
         version: build_info::BuildInfo::current(),
         stable,
         standalone: repo.is_none(),
     };
-    // The page shows its Player Name row from the name reported here.
     let mut saved_state = settings.ui_state.clone();
     if let Some(state) = saved_state.as_object_mut() {
-        state.insert("username".into(), settings.username.clone().into());
+        state.remove("username");
     }
     let init = format!(
         "window.LAUNCHER_CAPS={};window.LAUNCHER_SETTINGS={};window.SAVED_STATE={};",

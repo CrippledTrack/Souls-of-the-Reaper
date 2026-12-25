@@ -38,19 +38,18 @@ export function createBuildPanel(ctx, settingsPanel) {
 
   // The title update is an overlay on the base game files (always extracted, never
   // modified), so the panel asks for what to compile, not for four peer builds: the
-  // base game, plus the update when it is ticked (both executables, so Base is there
-  // too), and the optional PC features apply to all of it. The result is the
-  // build_client.py variant ids.
-  const selectedVariants = () => {
-    const plain = optExtras.checked ? '' : '-plain';
-    return optUpdate.checked ? [`base${plain}`, `update${plain}`] : [`base${plain}`];
-  };
+  // update when it is ticked, otherwise the base game, and the optional PC features
+  // apply to either. Only that one executable is compiled (the update needs the base
+  // game's files, not its build), which halves the compile time of a full build.
+  // The result is the build_client.py variant ids.
+  const selectedVariants = () => [`${optUpdate.checked ? 'update' : 'base'}${optExtras.checked ? '' : '-plain'}`];
   // Version (standalone launchers only): the stable release, or Development, the
   // launcher's own version (when its sources can be fetched). A source checkout
   // builds itself.
   const offersDevelopment = () => !!caps.standalone && caps.canBuildDevelopment === true;
-  el('versionRow').hidden = !offersDevelopment();
-  let channel = 'stable';
+  const developmentOnly = offersDevelopment() && caps.canBuildStable === false;
+  el('versionRow').hidden = !offersDevelopment() || developmentOnly;
+  let channel = developmentOnly ? 'development' : 'stable';
   const channelButtons = /** @type {HTMLElement[]} */ ([...doc.querySelectorAll('[data-channel]')]);
   function showChannel() {
     channelButtons.forEach(b => {
@@ -123,11 +122,6 @@ export function createBuildPanel(ctx, settingsPanel) {
     if (report.sources) add(false, t('build.tools.sources', { commit: report.sources.commit.slice(0, 8) }), t('build.tools.sources.note'));
     add(sdk.installed, sdk.commit ? t('build.tools.sdk.pinned', { commit: sdk.commit.slice(0, 8) }) : t('build.tools.sdk'),
       t(sdk.stale ? 'build.tools.sdk.stale' : 'build.tools.sdk.missing'));
-    // The Shadow renderer's shader converter, built once like the SDK (sources from
-    // before it was part of every build do not report one).
-    const converter = report.converter;
-    if (converter) add(converter.installed, converter.commit ? t('build.tools.converter.pinned', { commit: converter.commit.slice(0, 8) }) : t('build.tools.converter'),
-      t(converter.stale ? 'build.tools.converter.stale' : 'build.tools.converter.missing'));
     showWinget(report);
   }
 
@@ -175,13 +169,12 @@ export function createBuildPanel(ctx, settingsPanel) {
   let answerPrompt = null;
   /**
    * Resolves true when the user agrees to download what is missing: the game
-   * sources (a launcher outside a checkout), the ReXGlue SDK and/or the shader
-   * converter (XenosRecomp).
+   * sources (a launcher outside a checkout), and the ReXGlue SDK.
    * @param {import('./types').ToolReport} report
    * @returns {Promise<boolean>}
    */
   function askDownloads(report) {
-    const { sdk, sources, converter } = report;
+    const { sdk, sources } = report;
     const parts = [];
     if (sources) parts.push(t('build.download.sources', { repository: sources.repository, commit: sources.commit.slice(0, 8) }));
     if (sdk.stale) parts.push(t('build.download.sdkRebuild', { commit: (sdk.commit ?? '').slice(0, 8) }));
@@ -189,10 +182,6 @@ export function createBuildPanel(ctx, settingsPanel) {
       const repository = sdk.repository || t('build.download.pinned');
       const source = sdk.commit ? t('build.download.atCommit', { source: repository, commit: sdk.commit.slice(0, 8) }) : repository;
       parts.push(t('build.download.sdk', { source }));
-    }
-    if (converter && !converter.installed) {
-      parts.push(t(converter.stale ? 'build.download.converterRebuild' : 'build.download.converter',
-        { commit: (converter.commit ?? '').slice(0, 8) }));
     }
     el('sdkPromptText').textContent =
       t(parts.length > 1 ? 'build.download.questionMany' : 'build.download.questionOne', { needs: parts.join(t('build.download.and')) });
@@ -280,7 +269,7 @@ export function createBuildPanel(ctx, settingsPanel) {
     const extras = request.variants.some(v => !v.endsWith('-plain'));
     const score = (/** @type {import('./types').Build} */ b) => (b.update ? 2 : 0) + (b.extras ? 1 : 0);
     return builds
-      .filter(b => !!b.development === development && (!b.update || update) && (!b.extras || extras))
+      .filter(b => !!b.development === development && b.update === update && !!b.basic === !extras)
       .sort((a, b) => score(b) - score(a))[0];
   }
 
@@ -301,12 +290,10 @@ export function createBuildPanel(ctx, settingsPanel) {
       setStep(t('build.step.installMissing'));
       return;
     }
-    const converterMissing = !!(report && report.converter && !report.converter.installed);
-    if (report && (report.sources || !report.sdk.installed || converterMissing)) {
+    if (report && (report.sources || !report.sdk.installed)) {
       const agreed = await askDownloads(report);
       if (!agreed) { setStep(t('build.step.declined')); return; }
-      // One approval covers the SDK and the shader converter (--no-sdk-download refuses both).
-      request.downloadSdk = !report.sdk.installed || converterMissing;
+      request.downloadSdk = !report.sdk.installed;
       request.downloadSources = Boolean(report.sources);
     }
     setStep(t('build.step.checkingInputs'));

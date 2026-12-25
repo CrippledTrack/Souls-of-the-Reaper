@@ -107,11 +107,12 @@ pub(crate) fn discover(platform: Platform, launcher_dir: &Path, search: &[PathBu
 pub struct Caps<'a> {
     pub(crate) platform: &'static str,
     /// Renderers the page may offer: both on Windows (one executable holds
-    /// them), Vulkan only on Linux and macOS (where only the Shadow renderer draws).
+    /// them), Vulkan only on Linux and macOS.
     pub(crate) backends: &'static [&'static str],
     pub(crate) builds: &'a [Build],
     pub(crate) defaults: &'a Defaults,
     pub(crate) can_build: bool,
+    pub(crate) can_build_stable: bool,
     /// A standalone launcher can build Development: its own commit can be fetched.
     pub(crate) can_build_development: bool,
     /// The title update is in the game folder (drives the update autoselect and the
@@ -181,31 +182,23 @@ mod tests {
         let base = std::env::temp_dir().join(format!("sotr-host-trees-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (stable, dev) = (base.join("stable"), base.join("dev"));
-        fake_build(&stable, "linux-amd64-update-relwithdebinfo");
-        fake_build(&dev, "linux-amd64-update-relwithdebinfo");
+        fake_build(&stable, "linux-basic-update-015/normal");
+        fake_build(&dev, "linux-basic-update-015/normal");
         fake_build(&dev, "linux-amd64-update-experimental-relwithdebinfo"); // retired profile: not listed
-        // Only the newer sources have Button Icons and the Shadow renderer, whose converter is staged.
-        fs::create_dir_all(dev.join("port/src/features")).unwrap();
-        fs::write(dev.join("port/src/features/pc_features.cpp"), "pc_button_glyphs").unwrap();
-        fs::create_dir_all(dev.join("port/src/experiments")).unwrap();
-        fs::write(dev.join("port/src/experiments/shadow_renderer.cpp"), "").unwrap();
-        let staged = dev.join("port/out/build/linux-amd64-update-relwithdebinfo/xenosrecomp");
-        fs::create_dir_all(&staged).unwrap();
-        fs::write(staged.join("XenosRecomp"), "").unwrap();
         let sources = Sources {
             stable: Tree { root: stable.clone(), commit: "a".into() },
             stable_tag: "beta-1.4".into(),
             development: Some(Tree { root: dev.clone(), commit: "b".into() }),
         };
         let builds = discover(Platform::Linux, &base.join("launcher"), &[], Some(&sources));
-        let listed: Vec<_> = builds.iter().map(|b| (b.id.as_str(), b.label.as_str(), b.glyphs, b.shadow, b.development)).collect();
+        let listed: Vec<_> = builds.iter().map(|b| (b.id.as_str(), b.label.as_str(), b.glyphs, b.development)).collect();
         assert_eq!(
             listed,
             [
-                ("update", "Update (beta-1.4)", false, false, false),
-                ("update-extras", "Update + Extras (beta-1.4)", false, false, false),
-                ("update-development", "Update (Development)", false, true, true),
-                ("update-extras-development", "Update + Extras (Development)", true, true, true),
+                ("update", "Update (beta-1.4)", false, false),
+                ("update-extras", "Update + Extras (beta-1.4)", true, false),
+                ("update-development", "Update (Development)", false, true),
+                ("update-extras-development", "Update + Extras (Development)", true, true),
             ]
         );
         // Built from the stable commit: one tree, listed once as stable.

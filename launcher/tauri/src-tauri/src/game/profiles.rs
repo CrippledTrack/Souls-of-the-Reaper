@@ -166,12 +166,6 @@ fn random_u32() -> u32 {
     hasher.finish() as u32
 }
 
-/// The `SOTR_PROFILE` value for the Profile setting: an XUID, or empty (the
-/// "Choose in game" choice, or nothing chosen) so the game asks Player 1.
-pub fn launch_profile(setting: &str) -> String {
-    parse_xuid(setting.trim()).map(xuid_text).unwrap_or_default()
-}
-
 /// Makes a profile with a new XUID. Its save folder appears once it plays.
 pub fn create_profile(root: &Path, raw_name: &str, default_name: &str) -> Result<Profile, Message> {
     let name = clean_name(raw_name);
@@ -232,13 +226,6 @@ mod tests {
 
     fn save_folder(root: &Path, xuid: &str) {
         fs::create_dir_all(root.join(xuid).join("394F07D4/00000001/d3save")).unwrap();
-    }
-
-    #[test]
-    fn choose_in_game_passes_no_profile() {
-        assert_eq!(launch_profile("b13ebabebabebabe"), "B13EBABEBABEBABE");
-        assert_eq!(launch_profile("ingame"), "");
-        assert_eq!(launch_profile(""), "");
     }
 
     #[test]

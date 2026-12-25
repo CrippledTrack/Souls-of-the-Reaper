@@ -1,11 +1,10 @@
 //! Saving the settings and starting the game.
 
-use crate::game::{self, GameOptions, Platform, Settings};
+use crate::game::{self, GameOptions, Settings};
 use crate::host::{write_settings, Host};
 use crate::message::{msg, Message};
 use std::{
     fs,
-    path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -52,26 +51,6 @@ pub async fn launch_game(
         .ok_or(msg!("err.launch.noBuild"))?
         .clone()
     };
-    // The Shadow renderer needs its shader converter staged beside the executable
-    // (and releases before it was built in do not have it at all).
-    options.shadow = options.shadow && build.shadow;
-    if host.platform == Platform::MacOs {
-        // Shadow is the only renderer on macOS, whatever the menu last sent.
-        if !build.shadow {
-            return Err(msg!("err.launch.macosShadowOnly"));
-        }
-        options.shadow = true;
-    }
-    // Native resolution and Auto aspect ratio follow the display the launcher is on.
-    // The toolkit rounds fractional display scales up, so its size is checked against
-    // the displays' native modes.
-    options.monitor = window.current_monitor().ok().flatten().map(|m| {
-        game::true_monitor_size(
-            (m.size().width, m.size().height),
-            m.scale_factor(),
-            &game::native_display_modes(Path::new("/sys/class/drm")),
-        )
-    });
     let (game, user) = game::folders_for(&build, &settings, &host.defaults);
     let game = fs::canonicalize(&game)
         .map_err(|e| msg!("err.launch.gameFolder", folder = game.display(), detail = e))?;
@@ -93,9 +72,6 @@ pub async fn launch_game(
     let output = fs::File::create(&stdio_log).map_err(|e| e.to_string())?;
     let mut child = Command::new(&build.executable)
         .args(&args)
-        // Player 1's profile; without one ("ingame", or none yet) the game asks for it.
-        .env("SOTR_PROFILE", game::launch_profile(&settings.profile))
-        .env_remove("SOTR_USERNAME")
         .current_dir(build.executable.parent().unwrap())
         .stdout(Stdio::from(output.try_clone().map_err(|e| e.to_string())?))
         .stderr(Stdio::from(output))

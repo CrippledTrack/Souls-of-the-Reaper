@@ -14,7 +14,7 @@ use std::{
 pub const STARTED_FRESH: &str = ".launcher-started-fresh";
 
 /// What a save folder may hold that is not a save: the game's logs and caches,
-/// rebuilt by whichever build runs (the Shadow renderer converts its own shaders).
+/// rebuilt by whichever build runs.
 fn regenerated(relative: &Path) -> bool {
     let name = relative.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     name.ends_with(".log")

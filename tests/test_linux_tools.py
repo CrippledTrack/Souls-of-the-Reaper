@@ -699,7 +699,7 @@ class ShaderConverterTests(BuildClientTests):
                 mock.patch.object(pathlib.Path, "is_dir", return_value=True), \
                 mock.patch("builtins.print"):
             build_client.build_and_stage(args, "base")
-        compile_.assert_called_once_with(args, "base")
+        compile_.assert_called_once_with(args, "base", None)
         stage.assert_called_once_with(build)
         with mock.patch.object(build_client, "build_variant"), \
                 mock.patch.object(converter, "state", return_value="current"), \
@@ -819,6 +819,17 @@ class SdkStampTests(unittest.TestCase):
             stamp = prefix / sdk_patches.STAMP
             stamp.write_text(stamp.read_text().replace(sdk_patches.lock()["commit"], "0" * 40))
             self.assertEqual(sdk_patches.stamp_state(prefix, "linux"), "stale")
+
+    def test_an_sdk_built_for_another_cpu_target_is_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = pathlib.Path(tmp)
+            sdk_patches.write_stamp(prefix, "macos", target="-march=armv8-a")
+            self.assertEqual(sdk_patches.stamp_state(prefix, "macos", target="-mcpu=apple-m1"), "stale")
+            sdk_patches.write_stamp(prefix, "macos", target="-mcpu=apple-m1")
+            self.assertEqual(sdk_patches.stamp_state(prefix, "macos", target="-mcpu=apple-m1"), "current")
+            # Hosts that record no target keep their stamps as before.
+            sdk_patches.write_stamp(prefix, "linux")
+            self.assertNotIn("target", sdk_patches.json.loads((prefix / sdk_patches.STAMP).read_text()))
 
     def test_patch_hash_changes_with_patch_contents(self):
         before = sdk_patches.patch_hash("linux")
@@ -1024,6 +1035,123 @@ class ExtractionTests(unittest.TestCase):
             fake_disc(self.iso, {"C:evil.txt": b"x"})
             self.extract_disc.extract(self.iso, self.root / "game")
         self.assertFalse((self.root / "game" / "C:evil.txt").exists())
+
+
+
+class BuildSpeedTests(BuildClientTests):
+    """Work started ahead of its step, and the compact registration function."""
+
+    def write_generated(self, calls, table):
+        generated = self.root / "generated"
+        generated.mkdir(exist_ok=True)
+        (generated / "diablo3_register.cpp").write_text(
+            '#include "diablo3_init.h"\n\nvoid diablo3_RegisterFunctions(rex::runtime::IModuleRegistrar* registrar) {\n\n'
+            + "".join(f"  registrar->SetFunction({a}, {n});\n" for a, n in calls) + "}\n\n")
+        (generated / "diablo3_init.cpp").write_text(
+            "PPCFuncMapping PPCFuncMappings[] = {\n"
+            + "".join(f"\t{{ {a}, {n} }},\n" for a, n in table) + "\t{ 0, nullptr }\n};\n")
+        return generated
+
+    def test_registration_becomes_a_loop_only_over_an_identical_table(self):
+        import apply_generated_patches
+        calls = [("0x823B0000", "sub_823B0000"), ("0x823B0010", "sub_823B0010"), ("0x8325A2F8", "__imp__NtCreateTimer")]
+        generated = self.write_generated(calls, calls)
+        self.assertTrue(apply_generated_patches.compact_registration(generated))
+        text = (generated / "diablo3_register.cpp").read_text()
+        self.assertNotIn("sub_823B0010", text)
+        self.assertIn("mapping = PPCFuncMappings; mapping->host; ++mapping", text)
+        self.assertTrue(text.startswith('#include "diablo3_init.h"'))
+        self.assertTrue(text.rstrip().endswith("}"))
+        self.assertTrue(apply_generated_patches.compact_registration(generated))  # already compact
+        self.assertEqual(text, (generated / "diablo3_register.cpp").read_text())
+        for table in (calls[:-1], calls[::-1], [calls[0], ("0x823B0010", "sub_other"), calls[2]]):
+            generated = self.write_generated(calls, table)
+            before = (generated / "diablo3_register.cpp").read_text()
+            self.assertFalse(apply_generated_patches.compact_registration(generated))
+            self.assertEqual(before, (generated / "diablo3_register.cpp").read_text())
+
+    def early_plan(self, stamped, **overrides):
+        args = self.args(**{"variants": ["base", "update", "update-plain"], **overrides})
+        with mock.patch.multiple(build_client, base_ready=mock.DEFAULT, update_ready=mock.DEFAULT,
+                                 sdk_installed=mock.DEFAULT, missing_tools=mock.DEFAULT,
+                                 check_free_space=mock.DEFAULT, verify_iso=mock.DEFAULT,
+                                 converter_state=mock.DEFAULT) as mocks, \
+                mock.patch.object(build_client.codegen_title_update, "stamp_current", return_value=stamped):
+            mocks["base_ready"].return_value = False
+            mocks["update_ready"].return_value = True
+            mocks["sdk_installed"].return_value = False
+            mocks["missing_tools"].return_value = []
+            mocks["converter_state"].return_value = "missing"
+            return build_client.plan(args)
+
+    def test_independent_work_starts_ahead_of_its_step(self):
+        steps = self.early_plan(stamped=False, iso=self.root / "disc.iso")
+        titles = [title for title, _ in steps]
+        self.assertEqual(titles[:3], ["Extract disc image", "Build ReXGlue SDK (one-time)",
+                                      "Build shader converter (one-time)"])
+        # The SDK and the converter are fetched and built while the disc is extracted.
+        self.assertEqual([task.name for task in steps[0].starts], ["sdk", "converter"])
+        # The update sources are generated while the base variant generates and compiles.
+        first = titles.index("Build Base (codegen and compile)")
+        self.assertEqual([task.name for task in steps[first].starts], ["codegen-update"])
+        self.assertTrue(all(not step.starts for index, step in enumerate(steps) if index not in (0, first)))
+        # Current generated sources are not written again.
+        steps = self.early_plan(stamped=True, iso=self.root / "disc.iso")
+        self.assertEqual([task.name for step in steps for task in step.starts], ["sdk", "converter"])
+
+    def test_basic_builds_start_no_converter(self):
+        args = self.args(variants=["base-plain"], basic=True, iso=self.root / "disc.iso")
+        args.basic_variants = {"base-plain"}
+        with mock.patch.multiple(build_client, base_ready=mock.DEFAULT, sdk_installed=mock.DEFAULT,
+                                 missing_tools=mock.DEFAULT, check_free_space=mock.DEFAULT,
+                                 verify_iso=mock.DEFAULT, converter_state=mock.DEFAULT) as mocks:
+            mocks["base_ready"].return_value = mocks["sdk_installed"].return_value = False
+            mocks["missing_tools"].return_value = []
+            mocks["converter_state"].return_value = "missing"
+            steps = build_client.plan(args)
+        self.assertEqual([task.name for step in steps for task in step.starts], ["sdk"])
+
+    def test_generated_ahead_sources_are_reused_even_when_regenerating(self):
+        args = self.args(variants=["base", "update"], regenerate=True)
+        task = mock.Mock()
+        with mock.patch.object(build_client.codegen_title_update, "stamp_current", return_value=True), \
+                mock.patch.object(build_client, "run") as run:
+            build_client.build_variant(args, "update", task)
+            task.finish.assert_called_once()
+            self.assertIn("--skip-codegen", [str(a) for a in run.call_args.args])
+            build_client.build_variant(args, "base")
+            self.assertNotIn("--skip-codegen", [str(a) for a in run.call_args.args])
+
+    def test_early_output_is_held_until_its_step_and_failure_is_raised(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "build_client.py").write_text(
+            "import sys\nprint('from', sys.argv[sys.argv.index('--task') + 1], flush=True)\n"
+            "sys.exit(3 if 'converter' in sys.argv else 0)\n")
+        args = self.args(game_dir_update=None)
+        with mock.patch.object(build_client, "SCRIPTS", scripts), mock.patch.object(build_client, "ROOT", self.root):
+            good, bad = build_client.Early(args, "sdk"), build_client.Early(args, "converter")
+            good.start()
+            good.process.wait()
+            with mock.patch.object(build_client.sys, "stdout") as out:
+                good.finish()
+            self.assertEqual("".join(call.args[0] for call in out.write.call_args_list), "from sdk\n")
+            with mock.patch.object(build_client.sys, "stdout"), \
+                    self.assertRaises(subprocess.CalledProcessError) as raised:
+                bad.finish()  # starts it when the step is reached first
+            self.assertEqual(raised.exception.returncode, 3)
+            good.stop(), bad.stop()  # finished tasks: nothing to end
+
+    def test_a_running_early_task_is_stopped(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "build_client.py").write_text("import time\nprint('started', flush=True)\ntime.sleep(60)\n")
+        with mock.patch.object(build_client, "SCRIPTS", scripts), mock.patch.object(build_client, "ROOT", self.root):
+            task = build_client.Early(self.args(game_dir_update=None), "sdk")
+            task.start()
+            self.assertEqual(task.lines.get(timeout=20), "started\n")
+            task.stop()
+            self.assertIsNotNone(task.process.poll())
 
 
 if __name__ == "__main__":

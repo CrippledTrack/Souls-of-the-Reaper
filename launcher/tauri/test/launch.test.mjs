@@ -12,7 +12,7 @@ test('Play sends the selected build, in-game choices and saved menu state', asyn
   assert.equal(launch.args.options.build, 'update-extras');
   assert.equal(launch.args.options.resScale, 0);
   assert.equal(launch.args.options.fullscreen, null);
-  assert.equal(launch.args.options.vkPath, 'fsi');
+  assert.equal(launch.args.options.vkPath, 'fbo');
   assert.equal(launch.args.options.vsync, false, 'Auto VSync is off at the default 120 FPS');
   assert.equal(launch.args.settings.gameDirUpdate, '/games/update');
   assert.equal(launch.args.settings.uiState.build, 'update-extras');

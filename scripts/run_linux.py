@@ -44,29 +44,61 @@ def option_value(extra, name, default):
     return default
 
 
-def saved_render_scale(state):
-    """Scale from pc-settings.ini, or from the bare-number file earlier builds wrote."""
+def saved_pc_option(state, key, legacy, maximum):
+    """Read a PC menu selection including the legacy single-value files."""
     text = None
     try:
         for line in (state / "pc-settings.ini").read_text(encoding="utf-8").splitlines():
-            key, _, value = line.partition("=")
-            if key == "render_scale":
+            name, _, value = line.partition("=")
+            if name == key:
                 text = value
-    except OSError:
+    except (OSError, UnicodeError):
         pass
     try:
         if text is None:
-            text = (state / "pc-render-scale.txt").read_text(encoding="utf-8")
+            text = (state / legacy).read_text(encoding="utf-8")
         value = int(text.strip())
-        return value if 1 <= value <= 3 else None
+        return value if 1 <= value <= maximum else None
     except (OSError, ValueError):
         return None
+
+
+def saved_render_scale(state):
+    return saved_pc_option(state, "render_scale", "pc-render-scale.txt", 3)
 
 
 def launch_command(args, extra):
     if args.probe or args.render_smoke:
         name = "d3-gpu-probe" if args.probe else "d3-render-smoke"
         return [str(ROOT / "port/out/build/linux-probe" / name), *extra]
+    if getattr(args, "basic", False) or getattr(args, "rexglue_015", False):
+        import rexglue_basic
+        game = args.game_dir.resolve()
+        _, update, xex = update_layout(game) if args.title_update else (game, None, game / "Default.xex")
+        plain = args.basic or args.plain
+        host = rexglue_basic.host_dir(bool(args.title_update), plain)
+        if getattr(args, "shared_guest", False):
+            host = rexglue_basic.shared_host_dir(bool(args.title_update), plain)
+        command = [str(host / "diablo3"),
+                   f"--title.game_root={game}", f"--title.entry={xex.relative_to(game).as_posix()}",
+                   f"--app.user_root={args.state_dir.resolve()}"]
+        # 480 MiB can exhaust the title budget during guest thread creation.
+        defaults = {"--runtime.title_memory_mb": "0", "--runtime.ignore_thread_affinities": "false"}
+        overrides = {arg.split("=", 1)[0] for arg in extra}
+        if not plain and getattr(args, "extra_features", False):
+            defaults["--pc.extra_features"] = "true"
+            # These settings must be in place before the SDK opens the window and GPU.
+            state = args.state_dir.resolve()
+            scale = saved_render_scale(state)
+            if scale and not overrides.intersection({"--gpu.resolution_scale_x", "--gpu.resolution_scale_y"}):
+                defaults["--gpu.resolution_scale_x"] = defaults["--gpu.resolution_scale_y"] = scale
+            mode = saved_pc_option(state, "window_mode", "pc-window-mode.txt", 2)
+            if mode and "--fullscreen" not in overrides:
+                defaults["--ui.fullscreen"] = "true" if mode == 2 else "false"
+        command.extend(f"{key}={value}" for key, value in defaults.items() if key not in overrides)
+        if update:
+            command.append(f"--title.update_root={update}")
+        return [*command, *extra]
     state = pathlib.Path(option_value(extra, "--user_data_root", str(args.state_dir.resolve())))
     if not state.is_absolute():
         state = ROOT / state
@@ -111,6 +143,9 @@ def main():
     mode.add_argument("--render-smoke", action="store_true")
     mode.add_argument("--extra-features", action="store_true",
                       help="Switch on the optional PC menu settings and read the saved render scale")
+    parser.add_argument("--rexglue-015", action="store_true", help="Run the Linux 0.15.0 host without Shadow")
+    parser.add_argument("--shared-guest", action="store_true", help="Run the shared guest Linux 0.15 build")
+    mode.add_argument("--basic", action="store_true", help="Run the stock RexGlue 0.15.0 basic build")
     mode.add_argument("--plain", action="store_true",
                       help="Run the build compiled without the optional PC features")
     parser.add_argument("--title-update", choices=["usa"], help="Run the separate verified update build")
@@ -126,6 +161,17 @@ def main():
     parser.add_argument("--import-ps3-save", type=pathlib.Path,
                         help="Import a PS3 save once into a separate update state, then reuse it")
     args, extra = parser.parse_known_args()
+    if args.shared_guest:
+        args.rexglue_015 = True
+    if args.basic or args.rexglue_015:
+        if args.probe or args.render_smoke:
+            parser.error("--rexglue-015 requires a game launch")
+        if args.import_ps3_save or args.player_profile or args.username or args.profile != "normal":
+            parser.error("The stock SDK does not use patched SDK profiles or PS3 imports")
+        reserved = {"--game_data_root", "--user_data_root", "--title.game_root", "--title.entry",
+                    "--title.update_root", "--app.user_root"}
+        if any(arg.split("=")[0] in reserved for arg in extra):
+            parser.error("Use --game-dir, --title-update and --state-dir for stock SDK paths")
     if args.import_ps3_save and (args.title_update != "usa" or args.probe or args.render_smoke):
         parser.error("--import-ps3-save requires --title-update usa and a game launch")
     if args.title_update:
@@ -139,10 +185,21 @@ def main():
             name = "souls-of-the-reaper-tu2"  # saves created before the folder was renamed
         if args.import_ps3_save:
             name += "-ps3-import"
+        if args.shared_guest:
+            name += "-shared"
+        if args.basic or args.rexglue_015:
+            name += "-basic-015" if args.basic or args.plain else "-normal-015"
         args.state_dir = data_home / name
     command = launch_command(args, extra)
     if not pathlib.Path(command[0]).is_file():
+        if args.shared_guest:
+            flag = " --basic" if args.basic or args.plain else ""
+            parser.error("Executable missing; run scripts/build_client.py --shared-guest" + flag)
         flag = " --probe" if args.probe or args.render_smoke else ((" --title-update usa" if args.title_update else "") + (" --no-extra-features" if args.plain else ""))
+        if args.basic:
+            flag += " --basic --rexglue-015"
+        elif args.rexglue_015:
+            flag += " --rexglue-015"
         parser.error("Executable missing; run scripts/build_linux.py" + flag)
     if not (args.probe or args.render_smoke):
         game = pathlib.Path(option_value(extra, "--game_data_root", str(args.game_dir.resolve())))

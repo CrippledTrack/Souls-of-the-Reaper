@@ -141,6 +141,8 @@ and `scripts/check_texture_exponents.py`; consult their `--help` output.
 - `patches/common/rexglue-registration.patch`: faster bulk function registration
   and gap cleanup; `tests/rexglue_registration.cpp` compares against original
   behavior and runs during SDK builds.
+- `patches/common/rexglue-discover-index.patch`: codegen's Discover phase looks up the functions waiting on a new
+  entry point instead of scanning every function per insert (about 38 s to 8 s per executable, same output)
 - `patches/common/rexglue-texture-exponent.patch`: reads texture exponent bias
   from fetch word 3 rather than unrelated sampler state in word 4.
 - `patches/common/rexglue-object-reference.patch`: implements native-object

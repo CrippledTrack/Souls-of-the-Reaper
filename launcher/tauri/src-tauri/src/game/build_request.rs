@@ -41,6 +41,7 @@ pub fn build_client_arguments(
 ) -> Result<Vec<String>, Message> {
     let mut args = vec![
         repo.join("scripts/build_client.py").display().to_string(),
+        "--rexglue-015".into(),
         format!("--game-dir={}", game.display()),
     ];
     // One folder for both means update is built as an overlay inside it.
@@ -93,6 +94,7 @@ mod tests {
             args,
             [
                 script.to_str().unwrap(),
+                "--rexglue-015",
                 "--game-dir=/g/base",
                 "--game-dir-update=/g/update",
                 "--iso=/isos/d3 usa.iso",

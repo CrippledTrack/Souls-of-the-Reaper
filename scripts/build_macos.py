@@ -18,7 +18,11 @@ from sdk_patches import (apply_common_patches, apply_linux_patches, apply_profil
 from title_updates import DISC_SHA256, USA_UPDATE_SHA256, update_layout
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CPU_FLAGS = {"arm64": "-march=armv8-a", "x86_64": "-march=x86-64-v2"}
+# Every Apple Silicon Mac is an M1 or newer: build for it (its single-instruction
+# atomics, CRC and dot-product support) rather than the ARMv8.0 baseline. The SDK
+# stamp records the target, so an SDK built for another one is rebuilt. Rosetta
+# builds match Linux and Windows.
+CPU_FLAGS = {"arm64": "-mcpu=apple-m1", "x86_64": "-march=x86-64-v2"}
 
 
 def sdk_paths(profile, arch):
@@ -51,7 +55,7 @@ def build_sdk(args, cmake):
     run(cmake, "--build", build, "--parallel", args.jobs)
     clear_stamp(args.sdk_prefix)
     run(cmake, "--install", build)
-    write_stamp(args.sdk_prefix, "macos", profile.sdk_patch_dirs())
+    write_stamp(args.sdk_prefix, "macos", profile.sdk_patch_dirs(), CPU_FLAGS[args.arch])
 
 
 def main():

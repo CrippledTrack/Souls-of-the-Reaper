@@ -8,11 +8,18 @@
 #include "pc_features.h"
 #include "pc_features_logic.h"
 #include "pc_features_version.h"
+#ifdef SOULS_REXGLUE_015
+#include "pc_startup.h"
+#include <rex/gpu/graphics_system.h>
+#include <rex/hid/input_system.h>
+#include <rex/path_settings.h>
+#else
 #include "render_scale.h"
 
 #include <rex/cvar.h>
 #include <rex/input/input_system.h>
 #include <rex/runtime.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -101,11 +108,18 @@ struct Settings {
   std::filesystem::path path;
 
   Settings() {
+#ifdef SOULS_REXGLUE_015
+    auto &gpu = REX_GRAPHICS()->GetSettings();
+    active_x = gpu.resolution_scale_x.Get();
+    active_y = gpu.resolution_scale_y.Get();
+    path = REX_PATHS().user_root.Get() / d3::features::kSettingsFile;
+#else
     const auto active = d3::ConfiguredRenderScale();
     active_x = active.x;
     active_y = active.y;
     // Use the resolved directory when the executable is launched directly too.
     path = rex::Runtime::instance()->user_data_root() / d3::features::kSettingsFile;
+#endif
     selected = d3::features::ReadRenderScale(path, std::clamp(active_x, 1, 3));
   }
 
@@ -267,7 +281,11 @@ extern "C" void D3_FN_version_format_call(PPCContext &ctx, uint8_t *base) {
 // The Shadow renderer draws at its own resolution (--shadow_render_height), so the
 // render-scale option would do nothing there: it is left out of the menu.
 bool ShadowRendererActive() {
+#ifdef SOULS_REXGLUE_015
+  return false;
+#else
   return rex::cvar::GetFlagByName("shadow_renderer_only") == "true";
+#endif
 }
 
 // Strong definitions override only these weak generated aliases when linked.
@@ -494,7 +512,10 @@ GlyphTexture glyph_textures[] = {
 };
 std::atomic<bool> glyph_learned{false};
 std::atomic<bool> glyph_shared{false};
-// Set once the slots are known; read by UpdateButtonGlyphs on the UI thread.
+#ifdef SOULS_REXGLUE_015
+std::atomic<bool> glyph_update_requested{false};
+#endif
+// Set once the slots are known, then read by UpdateButtonGlyphs.
 std::atomic<uint8_t *> glyph_base{nullptr};
 std::mutex glyph_mutex;
 bool glyph_showing_playstation = false; // guarded by glyph_mutex
@@ -505,7 +526,11 @@ enum class GlyphStyle { kXbox, kPlayStation, kAuto };
 // The pc_button_glyphs cvar: xbox (default), playstation or auto.
 GlyphStyle ConfiguredGlyphStyle() {
   static const GlyphStyle style = [] {
+#ifdef SOULS_REXGLUE_015
+    std::string value = d3::features::Options().button_glyphs.Get();
+#else
     std::string value = rex::cvar::GetFlagByName("pc_button_glyphs");
+#endif
     for (auto &c : value)
       c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (value == "playstation" || value == "ps3")
@@ -524,6 +549,16 @@ GlyphStyle ConfiguredGlyphStyle() {
 // Whether player 1's last-used pad is a PlayStation pad; nothing until a pad
 // (or the keyboard, which counts as Xbox) has been seen.
 std::optional<bool> PlayerOneUsesPlayStationPad() {
+#ifdef SOULS_REXGLUE_015
+  auto *input = REX_INPUT();
+  if (!input)
+    return std::nullopt;
+  auto pad = input->GetPadInfo(0);
+  if (!pad || pad->type == rex::hid::PadType::kUnknown)
+    return std::nullopt;
+  using rex::hid::PadType;
+  return pad->type == PadType::kPS3 || pad->type == PadType::kPS4 || pad->type == PadType::kPS5;
+#else
   auto *runtime = rex::Runtime::instance();
   auto *input = runtime ? static_cast<rex::input::InputSystem *>(
                               runtime->input_system())
@@ -538,6 +573,7 @@ std::optional<bool> PlayerOneUsesPlayStationPad() {
   default:
     return std::nullopt;
   }
+#endif
 }
 
 // Points the learned Xbox slots at one set of glyph data. Caller holds
@@ -649,17 +685,48 @@ extern "C" void D3_FN_resource_lookup_pair(PPCContext &ctx, uint8_t *base) {
       }
     }
     ctx = saved;
+#ifdef SOULS_REXGLUE_015
+    // Defer automatic pad detection until the title is rendering.
+    const bool playstation = ConfiguredGlyphStyle() == GlyphStyle::kPlayStation;
+#else
     // auto starts on the pad player 1 already used, else on Xbox prompts.
     const bool playstation =
         ConfiguredGlyphStyle() == GlyphStyle::kPlayStation ||
         PlayerOneUsesPlayStationPad().value_or(false);
+#endif
     ShowGlyphs(base, playstation);
     glyph_base.store(base, std::memory_order_release);
   }
   D3_IMP_resource_lookup_pair(ctx, base);
+#ifdef SOULS_REXGLUE_015
+  // Pad reads can hold the SDK input mutex while SDL waits for the UI thread.
+  // Sample on a guest worker, never on the UI thread or under glyph_mutex.
+  if (glyph_update_requested.load(std::memory_order_relaxed) &&
+      glyph_update_requested.exchange(false))
+    d3::features::UpdateButtonGlyphs();
+#endif
 }
 
 namespace d3::features {
+#ifdef SOULS_REXGLUE_015
+void RequestGlyphUpdate() {
+  if (glyph_base.load(std::memory_order_acquire) && ConfiguredGlyphStyle() == GlyphStyle::kAuto)
+    glyph_update_requested = true;
+}
+
+// TitleApp can unload and relaunch without restarting the process.
+void ResetGlyphs() {
+  const std::lock_guard lock(glyph_mutex);
+  glyph_update_requested = false;
+  glyph_base = nullptr;
+  glyph_learned = false;
+  glyph_shared = false;
+  glyph_auto_stopped = glyph_showing_playstation = false;
+  for (auto &texture : glyph_textures)
+    texture = {texture.xbox_name, texture.playstation_name};
+}
+#endif
+
 void UpdateButtonGlyphs() {
   if (ConfiguredGlyphStyle() != GlyphStyle::kAuto)
     return;

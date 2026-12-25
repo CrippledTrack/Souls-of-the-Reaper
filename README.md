@@ -17,7 +17,7 @@ Download the latest release from the [Releases](../../releases) page, extract th
 Detailed guides live in [`docs/`](docs/README.md): [building the game](docs/building-the-game.md) and [building the launcher](docs/building-the-launcher.md).
 
 On Linux or Windows, one command builds everything from your own disc image (and,
-optionally, the USA Title Update package). The launcher's Build panel runs the same script:
+optionally, the USA Title Update package). The current launcher requires `--rexglue-015` and supports game compilation on Linux. See [the 0.15.0 instructions](docs/building-the-game.md#linux-builds-with-rexglue-0150). The following command builds the older patched runtime:
 
 ```sh
 python3 scripts/build_client.py --iso /path/to/disc.iso [--title-update /path/to/title-update]
@@ -38,9 +38,11 @@ optional PC features), compiled without the Shadow renderer, so the launcher off
 `--basic` to `build_client.py` to build any executable this way (`build_linux.py`,
 `build_windows.py` and `build_macos.py` take `--basic` too).
 
-A [cross-platform launcher](launcher/tauri/README.md) (Tauri) reuses the existing
-interface on Linux, Windows and macOS (Apple Silicon, Shadow renderer only) and selects base,
-extras and update builds.
+Try the [native Iced launcher](launcher/iced/README.md) with
+`cargo run --locked --manifest-path launcher/iced/Cargo.toml`.
+It shares settings with the [Tauri release launcher](launcher/tauri/README.md).
+Both discover only 0.15.0 hosts.
+The patched SDK options and profile controls below apply to older builds.
 
 ### Linux (Vulkan)
 
@@ -96,8 +98,7 @@ can drop `--build-sdk`, and `--skip-codegen` reuses generated sources.
 
 Output: `port\out\build\win-amd64-relwithdebinfo\diablo3.exe`
 
-The [graphical launcher](launcher/tauri/README.md) runs the same script from its
-Build panel when given the ISO and title update.
+The 0.15.0 launcher ignores this older Windows executable.
 
 **1b. Build the title update (optional)**
 
@@ -132,9 +133,9 @@ pwsh -File scripts\run_windows.ps1 -Backend vulkan -ExtraFeatures
 
 **3. Build the launcher (optional)**
 
-The [Tauri launcher](launcher/tauri/README.md) picks base, extras and update builds, sets the
-renderer and other launch options, and has a **Build from disc image…** panel (⚙ menu) that runs
-`scripts\build_client.py`. Besides the game's requirements it needs:
+Building the launcher UI on Windows requires the following dependencies. The Windows
+game build is still pending migration to 0.15.0.
+
 - [Rust](https://rustup.rs/) (stable) with the MSVC toolchain (the Visual Studio 2022 C++ workload covers the build tools)
 - [Node.js](https://nodejs.org/) with npm
 - The WebView2 runtime (already present on Windows 10/11 with Edge)

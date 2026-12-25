@@ -8,7 +8,7 @@
 // the key remap stay here.
 import { makeRow } from './rows.js';
 import { IN_GAME } from './profiles.js';
-import { FPS, SHADOW_ASPECTS, SHADOW_CUSTOM } from './state.js';
+import { FPS } from './state.js';
 
 /**
  * @typedef {object} RowDef
@@ -37,42 +37,19 @@ export function createMainView(ctx) {
     const rows = [];
     if (caps.builds && caps.builds.length)
       rows.push({ key: 'build', label: t('menu.gameVersion'), opts: caps.builds.map(b => ({ v: b.id, t: b.label })), tip: t('menu.gameVersion.tip') });
-    const shadowOk = rules.shadowOk(), shadow = rules.shadow();
     if (rules.winVk())
-      rows.push({ key: 'backend', label: t('menu.renderer'), opts: opts(['D3D12', 'Vulkan'].concat(shadowOk ? ['Shadow (beta)'] : [])),
-        tip: shadow ? t('menu.shadow.tip') : t('menu.renderer.tip') });
-    // The Shadow renderer has no render paths of its own (Windows: it is the Renderer;
-    // macOS: it is the only one, so there is nothing to choose).
-    if (rules.mac) { /* no Renderer or Render Path row */ }
-    else if (rules.vk() || rules.linux)
-      rows.push({ key: 'vkpath', label: t('menu.renderPath'), opts: opts(['FSI', 'Host'].concat(shadowOk && rules.linux ? ['Shadow (beta)'] : [])),
-        tip: shadow ? t('menu.shadow.tip') : t('menu.renderPath.vulkanTip') });
-    else if (!shadow)
+      rows.push({ key: 'backend', label: t('menu.renderer'), opts: opts(['D3D12', 'Vulkan']), tip: t('menu.renderer.tip') });
+    if (rules.vk())
+      rows.push({ key: 'vkpath', label: t('menu.renderPath'), opts: opts(['FSI', 'FBO']), tip: t('menu.renderPath.vulkanTip') });
+    else
       rows.push({ key: 'path', label: t('menu.renderPath'), opts: opts(['ROV', 'RTV']), tip: t('menu.renderPath.tip') });
     // The frame limiter and the 60 Hz game timing (vsync) are shared by both
     // renderers. Vulkan has no ROV path, so it offers the RTV frame rates.
     rows.push({ key: 'fps', label: t('menu.frameRate'), opts: opts(rules.fpsList().map(f => f + ' FPS')) });
     rows.push({ key: 'vsyncMode', label: t('menu.vsync'), tip: t('menu.vsync.tip'),
       opts: [{ v: -1, t: t('value.auto') }, { v: 1, t: t('value.on') }, { v: 0, t: t('value.off') }] });
-    if (shadow) {
-      // It presents its own picture (no FSR/CAS) and draws at any height directly, so
-      // Image Scaling and the 1×/2×/3× Internal Resolution give way to these two.
-      rows.push({ key: 'shres', label: t('menu.renderResolution'), tip: t('menu.renderResolution.tip') + ' ' + t('menu.renderResolution.nativeTip'),
-        opts: [{ v: -1, t: t('value.native') }].concat(opts(['720p', '1080p', '1440p', '2160p']), [{ v: SHADOW_CUSTOM, t: t('value.custom') }]) });
-      // Any height works, so odd displays and supersampling get a box to type one in.
-      if (state.shres === SHADOW_CUSTOM)
-        rows.push({ key: 'shcustom', label: t('menu.customHeight'), input: heightInput, novals: true, opts: [], tip: t('menu.customHeight.tip') });
-      rows.push({ key: 'shdyn', label: t('menu.dynamicResolution'), opts: opts([t('value.off'), t('value.on')]), tip: t('menu.dynamicResolution.tip') });
-      rows.push({ key: 'shaspect', label: t('menu.aspectRatio'), tip: t('menu.aspectRatio.tip') + ' ' + t('menu.aspectRatio.autoTip'),
-        opts: [{ v: -1, t: t('value.auto') }].concat(opts(SHADOW_ASPECTS)) });
-    } else {
-      // Vulkan's scaling row puts Off (plain bilinear) first so it stays the default.
-      rows.push(rules.vk()
-        ? { key: 'vkscale', label: t('menu.imageScaling'), opts: opts([t('value.off'), 'FSR', 'CAS']), tip: t('menu.imageScaling.tip') }
-        : { key: 'scale', label: t('menu.imageScaling'), opts: opts(['FSR', 'CAS', t('value.off')]), tip: t('menu.imageScaling.tip') });
-      rows.push({ key: 'res', label: t('menu.internalResolution'), opts: ingame.concat(opts(['1×', '2×', '3×'])),
-        tip: t('menu.internalResolution.tip') + (ext ? ' ' + t('menu.inGame.tip') : '') });
-    }
+    rows.push({ key: 'res', label: t('menu.internalResolution'), opts: ingame.concat(opts(['1×', '2×', '3×'])),
+      tip: t('menu.internalResolution.tip') + (ext ? ' ' + t('menu.inGame.tip') : '') });
     rows.push({ key: 'display', label: t('menu.display'), opts: ingame.concat(opts([t('value.fullscreen'), t('value.windowed')])),
       tip: ext ? t('menu.inGame.tip') : undefined });
     rows.push({ key: 'mouse', label: t('menu.mouse'), opts: opts([t('value.off'), t('value.on')]) });
@@ -155,18 +132,6 @@ export function createMainView(ctx) {
       if (e.key === 'Enter') /** @type {HTMLElement} */ (input.closest('.opt-row')).focus();
     });
     input.addEventListener('click', e => e.stopPropagation());
-  }
-
-  // Number box for the Shadow renderer's custom render height.
-  function heightInput() {
-    const input = doc.createElement('input');
-    input.className = 'opt-name'; input.type = 'text'; input.inputMode = 'numeric'; input.maxLength = 4; input.spellcheck = false;
-    input.placeholder = '1080'; input.value = String(rules.customHeight()); input.setAttribute('aria-label', t('menu.customHeight'));
-    input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, ''); state.shcustom = Number(input.value) || 0; });
-    // Out-of-range entries snap into range when the box is left.
-    input.addEventListener('blur', () => { state.shcustom = rules.customHeight(); input.value = String(state.shcustom); });
-    boxKeys(input);
-    return input;
   }
 
   return { render, eff };

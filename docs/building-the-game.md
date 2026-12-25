@@ -63,6 +63,101 @@ Useful flags: `-Backend vulkan` (default is Direct3D 12), `-VulkanPath fsi|host`
 
 ## Linux
 
+### Linux builds with RexGlue 0.15.0
+
+Select the [stock SDK](../port/basic/rexglue.lock.json) with `--rexglue-015`.
+The launcher always supplies this flag. Its Build panel is currently Linux-only.
+The shared guest prototype selects this SDK automatically. Other command-line builds
+without the flag still use the patched SDK.
+The 0.15.0 hosts use Vulkan and skip Shadow, XenosRecomp, and the patched SDK's
+profile and networking extensions.
+
+Build both versions from staged game files. On a first build add
+`--iso "/path/to/disc.iso" --title-update "/path/to/package"`. Use
+`--variants base` for the disc alone.
+
+```sh
+python3 scripts/build_client.py --rexglue-015 --variants base,update
+python3 scripts/run_linux.py --rexglue-015
+python3 scripts/run_linux.py --rexglue-015 --extra-features
+```
+
+Add `--title-update usa` to either run command for the update. Normal and Extras
+share an executable and user data directory per game version. F11 toggles
+fullscreen. Extras adds render scale and window mode to Video options, PC
+autosave wording and the Extras version label. The run script reads the saved
+options before the SDK creates the window and graphics driver. To choose button
+art, pass `--pc.button_glyphs=xbox`, `playstation` or `auto` with Extras.
+
+For a baseline without the PC hooks, add `--basic` to the build command and
+run `python3 scripts/run_linux.py --basic`. The basic executables live in
+`port/out/build/linux-basic-015` and `port/out/build/linux-basic-update-015`.
+Each folder's `normal/` subdirectory contains the corresponding PC host.
+Both hosts reuse the generated guest objects. Basic has separate user data.
+
+#### Shared guest builds for Basic, Normal and Extras
+
+With both game versions staged, Linux users can compile matching guest functions
+once and link two executables. This requires Python 3.10 or newer and LLVM's
+`ld.lld` in addition to the usual Linux build tools.
+
+```sh
+python3 scripts/build_client.py --shared-guest
+python3 scripts/run_linux.py --shared-guest
+python3 scripts/run_linux.py --shared-guest --extra-features
+```
+
+Add `--title-update usa` to either run command for Update. Normal and Extras
+share the PC executable and settings for each title. Add `--basic` to the
+build and run commands for Basic. To link both host types in a single build,
+use `python3 scripts/build_client.py --shared-guest --variants base,update,base-plain,update-plain`.
+Each title's Basic and PC hosts reuse the same guest objects. The PC hooks
+remain version-specific so calls to the original implementations work.
+
+With at least two jobs, both stock 0.15.0 code generators run concurrently.
+The matcher compares generated C++ after accounting for local labels, calls,
+return addresses and selected integer operands. It processes files in parallel
+and preserves their order so the generated tables stay consistent across job
+counts. The reported match rate includes parameterized functions.
+
+Ninja compiles initialization and registration while matching runs. Each
+executable registers functions by walking its own SDK mapping table. The
+build checks the addresses, targets and order against the generated registration
+calls before linking. Each title keeps its own linker aliases, operands and
+indirect call bounds. Unmatched functions compile in batches per title.
+
+The first build creates a separate object cache under
+`port/out/build/linux-shared-015/`. Keep that directory for incremental builds.
+Both executables contain the shared code, so the saving is in compilation work.
+The `base/` and `update/` directories contain Basic, with the PC executables
+in their respective `normal/` subdirectories. Shared builds use separate default
+user data directories from standard builds. Shadow remains disabled. Omit
+`--shared-guest` for standard builds or to build a single title.
+
+#### Incremental Base and Update builds
+
+Run the same command again after edits. To build all four executables in one pass, use
+`python3 scripts/build_client.py --rexglue-015 --variants base,update,base-plain,update-plain`.
+Leave out any variants you do not need. Extras is a runtime option of the Normal executable.
+
+The first build compiles the translated guest code once per title. Base and Update
+have different code layouts and hook addresses, so they keep separate guest objects
+and versions of `pc_features.cpp`. Within each title, Basic and Normal link the same
+guest objects. Even with `--regenerate`, the script requests code generation only
+once per title in that invocation.
+
+Both titles use the same SDK and share host libraries under
+`port/out/build/linux-host-015/`. Editing `pc_startup.cpp` or
+`pc_features_storage.cpp` recompiles the changed file once and relinks the requested
+Normal executables. Editing `main.cpp` compiles it once per requested host type
+because Basic omits the PC features. Keep the build directories and
+`port/basic/generated/` between runs to preserve incremental builds.
+
+The run script disables the SDK's 480 MiB title cap to avoid thread allocation
+failures and honors guest thread affinities. Override either setting with
+`--runtime.title_memory_mb=N` or `--runtime.ignore_thread_affinities=true`.
+Guest cache drives are temporary.
+
 ### Requirements
 
 - Linux x86-64, Python 3
@@ -72,7 +167,7 @@ Useful flags: `-Backend vulkan` (default is Direct3D 12), `-VulkanPath fsi|host`
 
 Use `--cmake /path/to/cmake` if CMake is not on `PATH`. The CPU baseline is x86-64-v2.
 
-`python3 scripts/build_client.py --print-sdk-status` reports whether the SDK is `missing`, `stale` or `current`. After a build the SDK install folder holds `.sotr-sdk.json` (pinned commit and a hash of the patch folders for this host); when either changes, the SDK counts as `stale` and the next build rebuilds it. An SDK reused with `--sdk-prefix` is trusted as given. The graphical launcher builds with the same script and keeps fetched sources in the per-user data folder when it is not in a checkout.
+`python3 scripts/build_client.py --print-sdk-status` reports whether the SDK is `missing`, `stale` or `current`. After a build the SDK install folder holds `.sotr-sdk.json` (pinned commit and a hash of the patch folders for this host); when either changes, the SDK counts as `stale` and the next build rebuilds it. An SDK reused with `--sdk-prefix` is trusted as given. For the launcher SDK, use `python3 scripts/build_client.py --rexglue-015 --print-sdk-status` instead.
 
 ### One command (from the disc image)
 
@@ -113,6 +208,10 @@ More run options, diagnostics and input notes are in the [Linux integration note
 | update, no extras | `<platform>-amd64-update-plain-relwithdebinfo` |
 
 `<platform>` is `win` or `linux`. Normal builds contain the optional [PC features](../port/extra-features.md); they are switched on at launch with `--extra_features` (`-ExtraFeatures` in `run_windows.ps1`).
+
+## Build speed
+
+`build_client.py` reports its steps one after another, but starts work that does not depend on the step before it early: the SDK and the shader converter are fetched and built while the disc is extracted and the update applied, and the second game version's generated sources are written while the first one compiles. Each early task's output is held back until its own step, so the log (and the launcher's progress) still reads in order; cancelling the build stops them too. Other time savers: SDK submodules are fetched at their pinned commits only (`--depth 1`, eight at a time), `patches/common/rexglue-discover-index.patch` speeds up codegen's Discover phase, the generated `*_register.cpp` is rewritten into a loop over the function table (`scripts/apply_generated_patches.py`), and Linux links the game with `lld` when `ld.lld` is installed.
 
 ## Troubleshooting
 

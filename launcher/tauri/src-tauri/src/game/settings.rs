@@ -96,21 +96,13 @@ pub struct Defaults {
     pub user_data_root_update_development: PathBuf,
 }
 
-/// Linux matches run_linux.py ($XDG_DATA_HOME/souls-of-the-reaper[-update]); macOS uses
-/// the same names under ~/Library/Application Support.
-/// Windows matches run_windows.ps1 and the SDK default (Documents\diablo3).
-/// Development builds add `-development` to either.
+/// Match the isolated 0.15.0 folders used by run_linux.py.
 pub fn default_folders(platform: Platform, base: &Path, user_base: &Path) -> Defaults {
     let name = match platform {
         Platform::Linux | Platform::MacOs => "souls-of-the-reaper",
         Platform::Windows => "diablo3",
     };
-    let folder = |suffix: &str| user_base.join(format!("{name}{suffix}"));
-    let (user, user_update, user_legacy) = (folder(""), folder("-update"), folder("-tu2"));
-    // Saves created before a folder was renamed stay in use: `-tu2` (now `-update`)
-    // and `-experimental` (the builds that are now Development builds).
-    let renamed = |new: PathBuf, old: PathBuf| if !new.exists() && old.exists() { old } else { new };
-    let user_update = renamed(user_update, user_legacy);
+    let folder = |suffix: &str| user_base.join(format!("{name}{suffix}-normal-015"));
     Defaults {
         game_dir: base.join("game"),
         // The title update is an overlay inside the game folder unless a full staged copy exists.
@@ -119,10 +111,10 @@ pub fn default_folders(platform: Platform, base: &Path, user_base: &Path) -> Def
             .map(|name| base.join(name))
             .find(|dir| dir.exists())
             .unwrap_or_else(|| base.join("game")),
-        user_data_root: user,
-        user_data_root_update: user_update,
-        user_data_root_development: renamed(folder("-development"), folder("-experimental")),
-        user_data_root_update_development: renamed(folder("-update-development"), folder("-update-experimental")),
+        user_data_root: folder(""),
+        user_data_root_update: folder("-update"),
+        user_data_root_development: folder("-development"),
+        user_data_root_update_development: folder("-update-development"),
     }
 }
 
@@ -164,11 +156,17 @@ pub fn game_folders(settings: &Settings, defaults: &Defaults) -> (PathBuf, PathB
 pub fn folders_for(build: &Build, settings: &Settings, defaults: &Defaults) -> (PathBuf, PathBuf) {
     let base_default = build.game_dir.as_deref().unwrap_or(&defaults.game_dir);
     let base = choose(&settings.game_dir, base_default);
-    let saves = match (build.update, build.development) {
-        (false, false) => choose(&settings.user_data_root, &defaults.user_data_root),
-        (true, false) => choose(&settings.user_data_root_update, &defaults.user_data_root_update),
-        (false, true) => choose(&settings.user_data_root_development, &defaults.user_data_root_development),
-        (true, true) => choose(&settings.user_data_root_update_development, &defaults.user_data_root_update_development),
+    let (setting, default) = match (build.update, build.development) {
+        (false, false) => (&settings.user_data_root, &defaults.user_data_root),
+        (true, false) => (&settings.user_data_root_update, &defaults.user_data_root_update),
+        (false, true) => (&settings.user_data_root_development, &defaults.user_data_root_development),
+        (true, true) => (&settings.user_data_root_update_development, &defaults.user_data_root_update_development),
+    };
+    let saves = if build.basic && setting.trim().is_empty() {
+        let name = default.file_name().unwrap_or_default().to_string_lossy();
+        default.with_file_name(name.replace("-normal-015", "-basic-015"))
+    } else {
+        choose(setting, default)
     };
     let game = if build.update { update_game_folder(settings, defaults, &base) } else { base };
     (game, saves)
@@ -286,23 +284,27 @@ mod tests {
             (game.as_path(), user.as_path()),
             (
                 Path::new("/repo/game"),
-                Path::new("/data/souls-of-the-reaper-update")
+                Path::new("/data/souls-of-the-reaper-update-normal-015")
             )
         );
+        let basic = Build { basic: true, ..build(true, false) };
+        assert!(folders_for(&basic, &settings, &defaults).1.ends_with("souls-of-the-reaper-update-basic-015"));
+        settings.user_data_root_update = "/own".into();
+        assert_eq!(folders_for(&basic, &settings, &defaults).1, PathBuf::from("/own"));
         settings.game_dir = " /custom ".into();
         let (game, user) = folders_for(&build(false, false), &settings, &defaults);
         assert_eq!(
             (game.as_path(), user.as_path()),
-            (Path::new("/custom"), Path::new("/data/souls-of-the-reaper"))
+            (Path::new("/custom"), Path::new("/data/souls-of-the-reaper-normal-015"))
         );
         let windows = default_folders(Platform::Windows, Path::new("/r"), Path::new("/Documents"));
         assert!(
-            windows.user_data_root.ends_with("diablo3")
-                && windows.user_data_root_update.ends_with("diablo3-update")
+            windows.user_data_root.ends_with("diablo3-normal-015")
+                && windows.user_data_root_update.ends_with("diablo3-update-normal-015")
         );
         let support = Path::new("/Users/me/Library/Application Support");
         let mac = default_folders(Platform::MacOs, Path::new("/r"), support);
-        assert_eq!(mac.user_data_root_update, support.join("souls-of-the-reaper-update"));
+        assert_eq!(mac.user_data_root_update, support.join("souls-of-the-reaper-update-normal-015"));
     }
 
     #[test]
@@ -316,21 +318,14 @@ mod tests {
             folders_for(&b, &settings, &defaults).1
         };
         assert_eq!(saves(false, false), PathBuf::from("/mine"));
-        assert_eq!(saves(false, true), user.join("souls-of-the-reaper-development"), "not the normal folder");
-        assert_eq!(saves(true, true), user.join("souls-of-the-reaper-update-development"));
+        assert_eq!(saves(false, true), user.join("souls-of-the-reaper-development-normal-015"), "not the normal folder");
+        assert_eq!(saves(true, true), user.join("souls-of-the-reaper-update-development-normal-015"));
         let chosen = Settings { user_data_root_update_development: " /dev ".into(), ..Settings::default() };
         let mut b = build(true, true);
         b.development = true;
         assert_eq!(folders_for(&b, &chosen, &defaults).1, PathBuf::from("/dev"));
-        // Saves of the builds once called experimental stay in use.
-        fs::create_dir_all(user.join("souls-of-the-reaper-update-experimental")).unwrap();
-        let defaults = default_folders(Platform::Linux, Path::new("/r"), &user);
-        assert_eq!(defaults.user_data_root_update_development, user.join("souls-of-the-reaper-update-experimental"));
-        fs::create_dir_all(user.join("souls-of-the-reaper-update-development")).unwrap();
-        let defaults = default_folders(Platform::Linux, Path::new("/r"), &user);
-        assert_eq!(defaults.user_data_root_update_development, user.join("souls-of-the-reaper-update-development"));
         let windows = default_folders(Platform::Windows, Path::new("C:/r"), Path::new("C:/Docs"));
-        assert!(windows.user_data_root_development.ends_with("diablo3-development"));
+        assert!(windows.user_data_root_development.ends_with("diablo3-development-normal-015"));
         fs::remove_dir_all(user).unwrap();
     }
 

@@ -85,7 +85,8 @@ mod tests {
 
     #[test]
     fn every_message_key_has_english_text() {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(file!());
+        let src = source.parent().unwrap().parent().unwrap();
         let mut keys = vec!["err.other".to_string()];
         keys_in(&src.join("src"), &mut keys);
         assert!(keys.len() > 20, "found the msg! uses");

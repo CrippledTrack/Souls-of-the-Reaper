@@ -3,19 +3,11 @@
 // it and the host's capabilities.
 import { newBinds } from './remap.js';
 
-/** Frame rates for D3D12 ROV, and for RTV, Vulkan and Shadow. Both start at 30, so
+/** Frame rates for D3D12 ROV, and for RTV and Vulkan. Both start at 30, so
  * an index means the same rate in either list (up to 144). */
 export const FPS = [[30, 60, 120, 144], [30, 60, 120, 144, 240]];
-/** Version of the saved `fps` index: before 2 the RTV/Vulkan/Shadow list began at 60. */
+/** Version of the saved `fps` index: before 2 the RTV/Vulkan list began at 60. */
 export const FPS_VERSION = 2;
-/** Shadow Render Resolution presets; 0 is the game's own 720 lines. */
-export const SHADOW_HEIGHTS = [0, 1080, 1440, 2160];
-export const SHADOW_ASPECTS = ['16:9', '16:10', '21:9'];
-/** Render Resolution value for a typed height (state.shcustom lines). */
-export const SHADOW_CUSTOM = 9;
-export const SHADOW_MIN = 360;
-export const SHADOW_MAX = 2880;
-
 /**
  * Defaults = RTV @ 120fps (path:1, fps:2 -> FPS[1][2]=120); they apply only on a
  * fresh install. Otherwise the host injects the last-used menu choices as
@@ -25,8 +17,8 @@ export const SHADOW_MAX = 2880;
  * @type {import('./types').UiState & {profile: string}}
  */
 const DEFAULTS = {
-  lang: 0, path: 1, fps: 2, scale: 0, vkscale: 0, res: 0, display: 0, mouse: 0, glyphs: 2, vkpath: 0,
-  vsyncMode: -1, backend: 0, build: null, profile: '', shres: -1, shaspect: -1, shcustom: 1080, shdyn: 0,
+  lang: 0, path: 1, fps: 2, res: 0, display: 0, mouse: 0, glyphs: 2, vkpath: 1,
+  vsyncMode: -1, backend: 0, build: null, profile: '',
 };
 const STRING_KEYS = ['build'];
 
@@ -46,11 +38,14 @@ export function createState(saved, languages) {
   }
   const state = /** @type {import('./types').MenuState} */ ({ ...values, view: 'main', binds: newBinds() });
   if (state.lang >= languages) state.lang = 0; // saved language no longer offered
+  // Retired renderer choices fall back to SDK defaults.
+  if (state.vkpath !== 0) state.vkpath = 1;
+  if (state.backend !== 1) state.backend = 0;
   return state;
 }
 
 /**
- * A frame rate saved before 30 FPS joined the RTV/Vulkan/Shadow list points one
+ * A frame rate saved before 30 FPS joined the RTV/Vulkan list points one
  * entry too low there: move it up so the same rate stays chosen.
  * @param {import('./types').MenuState} state
  * @param {import('./types').Rules} rules
@@ -68,9 +63,9 @@ export function migrateFps(state, rules, saved) {
  * @returns {import('./types').UiState}
  */
 export function uiState(state, rules) {
-  const { lang, path, fps, scale, vkscale, res, display, mouse, glyphs, vkpath, vsyncMode, backend, shres, shaspect, shcustom, shdyn } = state;
+  const { lang, path, fps, res, display, mouse, glyphs, vkpath, vsyncMode, backend } = state;
   const build = rules.curBuild();
-  return { lang, path, fps, fpsVersion: FPS_VERSION, scale, vkscale, res, display, mouse, glyphs, vkpath, vsyncMode, backend, shres, shaspect, shcustom, shdyn, build: build ? build.id : null };
+  return { lang, path, fps, fpsVersion: FPS_VERSION, res, display, mouse, glyphs, vkpath, vsyncMode, backend, build: build ? build.id : null };
 }
 
 /**
@@ -80,22 +75,15 @@ export function uiState(state, rules) {
  */
 export function createRules(caps, state) {
   const linux = caps.platform === 'linux';
-  // macOS: Vulkan through MoltenVK, where only the Shadow renderer draws.
   const mac = caps.platform === 'macos';
   const curBuild = () => (caps.builds && caps.builds.length ? caps.builds.find(b => b.id === state.build) || caps.builds[0] : null);
   // Windows hosts whose single executable holds both renderers offer a choice.
   const winVk = () => !linux && !mac && Array.isArray(caps.backends) && caps.backends.includes('vulkan');
   const vk = () => linux || mac || (winVk() && state.backend === 1);
-  // The Shadow renderer (beta): offered for builds that have it with its shader
-  // converter staged (releases before it lack both). It is a Render Path choice on Linux and a
-  // Renderer choice on Windows, always on for macOS, and replaces the rows it makes moot.
-  const shadowOk = () => { const b = curBuild(); return !!(b && b.shadow); };
-  const shadow = () => shadowOk() && (mac || (linux ? state.vkpath === 2 : state.backend === 2));
   return {
-    linux, mac, winVk, vk, curBuild, shadowOk, shadow,
+    linux, mac, winVk, vk, curBuild,
     extras: () => { const b = curBuild(); return !!(b && b.extras); },
     glyphs: () => { const b = curBuild(); return !!(b && b.extras && b.glyphs); },
-    fpsList: () => FPS[vk() || shadow() ? 1 : state.path],
-    customHeight: () => Math.min(SHADOW_MAX, Math.max(SHADOW_MIN, Math.round(Number(state.shcustom) || 1080))),
+    fpsList: () => FPS[vk() ? 1 : state.path],
   };
 }

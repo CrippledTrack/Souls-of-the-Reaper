@@ -72,6 +72,7 @@ fn main() {
     let pin = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("../../stable.json");
     println!("cargo:rerun-if-changed={}", pin.display());
     let given = |name: &str| env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let launcher_commit = commit;
     let (tag, commit) = match (given("SOTR_STABLE_TAG"), given("SOTR_STABLE_COMMIT")) {
         (Some(tag), Some(commit)) => stable_pin::check(&tag, &commit)
             .unwrap_or_else(|e| panic!("SOTR_STABLE_TAG / SOTR_STABLE_COMMIT: {e}")),
@@ -81,6 +82,12 @@ fn main() {
         }
         _ => panic!("Set both SOTR_STABLE_TAG and SOTR_STABLE_COMMIT, or neither (launcher/stable.json is used)."),
     };
+    // A CI release pins itself even in a shallow checkout. A different stable
+    // revision must demonstrably contain the stock SDK project before we offer it.
+    let compatible = (commit == launcher_commit && !dirty)
+        || git(&["show", &format!("{commit}:port/basic/CMakeLists.txt")])
+            .is_some_and(|text| text.contains("find_package(rexglue 0.15.0 EXACT"));
+    println!("cargo:rustc-env=SOTR_STABLE_015={}", u8::from(compatible));
     println!("cargo:rustc-env=SOTR_STABLE_TAG={tag}");
     println!("cargo:rustc-env=SOTR_STABLE_COMMIT={commit}");
     tauri_build::build();

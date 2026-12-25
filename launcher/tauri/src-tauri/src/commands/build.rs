@@ -59,6 +59,9 @@ pub async fn start_build(
     settings: Settings,
     request: BuildRequest,
 ) -> Result<Vec<Build>, Message> {
+    if host.platform != Platform::Linux {
+        return Err(msg!("err.build.requires015"));
+    }
     // Held until this returns. A second build is turned away here, before the
     // tool check and the source fetch, not when the script would start.
     let claim = host.inner().job.claim(true)?;
@@ -104,12 +107,12 @@ pub async fn start_build(
     if let (Some(tag), Some(git)) = (target.tag.as_deref(), tool_path("git")) {
         sources::tag_release(&repo, &git, tag);
     }
-    // The SDK state comes from the sources' build script, which only now exists.
+    if !repo.join("scripts/rexglue_basic.py").is_file() || !repo.join("port/basic/rexglue.lock.json").is_file() {
+        return Err(msg!("err.build.requires015"));
+    }
     let python = tool_path("python").unwrap_or_default();
     let report = if fetch { tools::detect(host.platform, &repo, &request.cmake) } else { report };
-    // The SDK and the shader converter are downloaded under the same approval.
-    let converter_missing = report.converter.as_ref().is_some_and(|c| !c.installed);
-    if (!report.sdk.installed || converter_missing) && !request.download_sdk {
+    if !report.sdk.installed && !request.download_sdk {
         return Err(msg!("err.build.sdkNotApproved"));
     }
     if claim.cancelled() {

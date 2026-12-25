@@ -4,17 +4,26 @@
 Each step is skipped when its output already exists and verifies, so an
 interrupted build can be resumed with the same command. Progress lines of the
 form ``::step::<n>/<total>::<title>`` are printed for the launcher.
+
+Steps are reported one after another, but work that does not depend on the step
+in front of it is started ahead of its turn (see Early): the SDK and the shader
+converter are fetched and built while the disc is extracted, and the generated
+sources of the second game version are written while the first one compiles.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 import pathlib
 import platform
+import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 
 import build_profiles
 import build_windows
@@ -22,6 +31,7 @@ import codegen_title_update
 import extract_disc
 import extract_update
 import sdk_patches
+import rexglue_basic
 import shader_converter
 from stage_title_update import USA_UPDATE_PACKAGE_SHA256, stage, stage_overlay
 from title_updates import DISC_SHA256, USA_UPDATE_SHA256, basic_only, update_layout
@@ -65,6 +75,80 @@ def sha256(path):
 def run(*args, cwd=ROOT):
     print("$ " + " ".join(str(arg) for arg in args), flush=True)
     subprocess.run([str(arg) for arg in args], cwd=cwd, check=True)
+
+
+class Step(tuple):
+    """A (title, action) pair, plus the Early tasks to start as the step begins."""
+
+    def __new__(cls, title, action, starts=()):
+        self = super().__new__(cls, (title, action))
+        self.starts = list(starts)
+        return self
+
+
+class Early:
+    """Work started ahead of its step, as a child run of this script (`--task <name>`).
+
+    Its output is held back and printed when the step that needs it calls finish(),
+    so the log still reads one step after another. A task only touches what its own
+    step owns (TASKS lists them), never the game folders an earlier step is writing.
+    """
+
+    def __init__(self, args, name):
+        self.args, self.name, self.process = args, name, None
+
+    def start(self):
+        if self.process:
+            return
+        command = [sys.executable, "-u", str(SCRIPTS / "build_client.py"), "--task", self.name,
+                   *task_arguments(self.args)]
+        # Its own process group on POSIX, so stop() reaches the compilers it starts.
+        own_group = {} if WINDOWS else {"start_new_session": True}
+        self.process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, errors="replace", **own_group)
+        self.lines = queue.SimpleQueue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        with self.process.stdout as output:
+            for line in output:
+                self.lines.put(line)
+        self.lines.put(None)
+
+    def finish(self):
+        """Print what the task wrote and still writes, wait for it and raise if it failed."""
+        self.start()
+        while (line := self.lines.get()) is not None:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        code = self.process.wait()
+        if code:
+            raise subprocess.CalledProcessError(code, [f"build_client.py --task {self.name}"])
+
+    def stop(self):
+        """End a task that is still running (the build failed or was cancelled)."""
+        if not self.process or self.process.poll() is not None:
+            return
+        try:
+            if WINDOWS:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.process.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            self.process.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            self.process.kill()
+
+
+def task_arguments(args):
+    """The options a `--task` child needs to find the same folders and tools."""
+    options = ["--game-dir", args.game_dir, "--sdk-source", args.sdk_source, "--sdk-prefix", args.sdk_prefix,
+               "--profile", profile_of(args).id, "--cmake", args.cmake, "--jobs", args.jobs]
+    if getattr(args, "rexglue_015", False):
+        options.append("--rexglue-015")
+    if args.game_dir_update:
+        options += ["--game-dir-update", args.game_dir_update]
+    return [str(option) for option in options]
 
 
 def base_ready(game_dir):
@@ -147,9 +231,21 @@ def sdk_state(args):
         built = (args.sdk_prefix / "bin/rexglue").is_file()
     if not built:
         return "missing"
+    if getattr(args, "rexglue_015", False):
+        if args.sdk_prefix != rexglue_basic.PREFIX.resolve():
+            return "current"
+        try:
+            stamp = json.loads((args.sdk_prefix / sdk_patches.STAMP).read_text())
+        except (OSError, ValueError):
+            return "stale"
+        return "current" if stamp == rexglue_basic.lock() else "stale"
     if args.sdk_prefix != default_sdk_paths(profile_of(args))[1].resolve():
         return "current"
-    return sdk_patches.stamp_state(args.sdk_prefix, HOST, profile_of(args).sdk_patch_dirs())
+    target = ""
+    if MACOS:
+        import build_macos
+        target = build_macos.CPU_FLAGS[MACOS_ARCH]
+    return sdk_patches.stamp_state(args.sdk_prefix, HOST, profile_of(args).sdk_patch_dirs(), target)
 
 
 def sdk_installed(args):
@@ -250,8 +346,48 @@ def basic_variants(args):
     return notices
 
 
-def build_variant(args, variant):
+def build_sdk(args):
+    """Clone, patch, build and install the pinned SDK of the profile."""
+    sdk = argparse.Namespace(sdk_source=args.sdk_source, sdk_prefix=args.sdk_prefix, jobs=args.jobs,
+                             profile=profile_of(args).id, rexglue_015=getattr(args, "rexglue_015", False))
+    if WINDOWS:
+        build_windows.build_sdk(sdk)
+    elif MACOS:
+        import build_macos
+        sdk.arch = MACOS_ARCH
+        build_macos.build_sdk(sdk, args.cmake)
+    else:
+        import build_linux
+        build_linux.build_sdk(sdk, args.cmake)
+
+
+def codegen_kind(variant):
+    """The generated sources a variant compiles: port/generated/base or .../update."""
+    return "update" if VARIANTS[variant][0] else "base"
+
+
+def run_codegen(args, kind):
+    """Write the generated sources of `kind` (what a variant build does first)."""
+    rexglue = build_windows.codegen_exe(args) if WINDOWS else args.sdk_prefix / "bin/rexglue"
+    game = game_update_dir(args) if kind == "update" else args.game_dir
+    codegen_title_update.generate(kind, game, rexglue)
+
+
+# What `--task <name>` runs: each is one step's own work, safe beside the steps before it.
+TASKS = {"sdk": build_sdk,
+         "converter": lambda args: shader_converter.build(args.cmake, args.jobs, run),
+         "codegen-base": lambda args: run_codegen(args, "base"),
+         "codegen-update": lambda args: run_codegen(args, "update")}
+
+
+def build_variant(args, variant, codegen=None):
+    """Generate (unless current) and compile one variant. `codegen` is the Early task
+    that has been writing the variant's generated sources, when there is one."""
     update, plain = VARIANTS[variant]
+    generated = vars(args).setdefault("generated", set())  # already generated during this invocation
+    if codegen:
+        codegen.finish()
+        generated.add(codegen_kind(variant))
     game = game_update_dir(args) if update else args.game_dir
     script = "build_windows.py" if WINDOWS else "build_macos.py" if MACOS else "build_linux.py"
     command = [sys.executable, SCRIPTS / script,
@@ -270,14 +406,46 @@ def build_variant(args, variant):
     if variant in getattr(args, "basic_variants", ()):
         command.append("--basic")
     # Reuse sources generated earlier from the same executable, hints and SDK code generator.
-    if not args.regenerate and codegen_title_update.stamp_current("update" if update else "base"):
+    if getattr(args, "rexglue_015", False):
+        command.append("--rexglue-015")
+        if getattr(args, "shared_guest", False):
+            command.append("--codegen-only")
+        # Normal and Basic consume the same guest objects for a title.
+        if args.regenerate and codegen_kind(variant) not in generated:
+            command.append("--regenerate")
+    elif ((not args.regenerate or codegen_kind(variant) in generated)
+            and codegen_title_update.stamp_current(codegen_kind(variant))):
         command.append("--skip-codegen")
     run(*command)
+    if getattr(args, "rexglue_015", False):
+        generated.add(codegen_kind(variant))
+
+
+def generate_shared(args):
+    # Each SDK invocation owns its own manifest, generated folder and Ninja
+    # tree. Wait for both before configuring the common object library.
+    def generate_one(variant):
+        options = argparse.Namespace(**vars(args))
+        # The shared CMake project configures its own per-title PC hooks.
+        options.basic_variants = {variant}
+        options.generated = set()
+        options.jobs = max(1, args.jobs // 2)
+        build_variant(options, variant)
+
+    with ThreadPoolExecutor(max_workers=min(args.jobs, 2)) as pool:
+        # Basic and PC requests for the same title must never write its
+        # manifest or Ninja directory concurrently.
+        variants = dict((codegen_kind(v), v) for v in args.variants)
+        list(pool.map(generate_one, variants.values()))
 
 
 def variant_build_dir(args, variant):
     """Where build_linux.py / build_windows.py / build_macos.py put a variant's executable for this profile."""
     update, plain = VARIANTS[variant]
+    if getattr(args, "rexglue_015", False):
+        if getattr(args, "shared_guest", False):
+            return rexglue_basic.shared_host_dir(update, plain)
+        return rexglue_basic.host_dir(update, plain)
     return ROOT / "port/out/build" / profile_of(args).build_name(BUILD_PREFIX, update, plain)
 
 
@@ -286,16 +454,12 @@ def converter_state():
     return shader_converter.state()
 
 
-def build_converter(args):
-    """Fetch and build the pinned shader converter (XenosRecomp), like the SDK a
-    one-time component that every game build stages beside its executable."""
-    shader_converter.build(args.cmake, args.jobs, run)
-
-
-def build_and_stage(args, variant):
+def build_and_stage(args, variant, codegen=None):
     """Compile a game build, then make sure the shader converter sits beside it. The
     game's CMake copies it after linking, but only when the executable was relinked."""
-    build_variant(args, variant)
+    build_variant(args, variant, codegen)
+    if getattr(args, "rexglue_015", False):
+        return  # Neither 0.15 host uses Shadow.
     build = variant_build_dir(args, variant)
     if variant in getattr(args, "basic_variants", ()):
         # No Shadow renderer: drop a converter an earlier plain build of this folder staged.
@@ -308,8 +472,9 @@ def build_and_stage(args, variant):
 
 
 def plan(args):
-    """Return [(title, action)] for the work still to do, after checking inputs."""
+    """Return [Step] ((title, action) pairs) for the work still to do, after checking inputs."""
     steps = []
+    ahead = []  # Early tasks that need no earlier step: started with the first one
     wanted_update = any(VARIANTS[v][0] for v in args.variants) or (args.data_only and args.title_update)
     need_base = not base_ready(args.game_dir)
     overlay = args.game_dir_update is None
@@ -318,7 +483,8 @@ def plan(args):
     need_sdk = compile_needed and not sdk_installed(args)
     # The Shadow renderer's shader converter, a pinned component built once like the SDK.
     # Basic builds have no Shadow renderer, so they do not need it.
-    need_converter = (compile_needed and converter_state() != "current"
+    need_converter = (compile_needed and not getattr(args, "rexglue_015", False)
+                      and converter_state() != "current"
                       and any(v not in getattr(args, "basic_variants", ()) for v in args.variants))
     profile = profile_of(args)
 
@@ -354,39 +520,58 @@ def plan(args):
     check_free_space(args, need_base, need_update and not overlay, need_sdk, compile_needed, need_converter)
 
     if need_base:
-        steps.append(("Extract disc image", lambda: extract_disc.extract(args.iso, args.game_dir)))
+        steps.append(Step("Extract disc image", lambda: extract_disc.extract(args.iso, args.game_dir)))
     if need_update:
         update_dir = ROOT / "port/out/update-staging"
-        steps.append(("Extract title update", lambda: extract_update.extract(args.title_update, update_dir)))
+        steps.append(Step("Extract title update", lambda: extract_update.extract(args.title_update, update_dir)))
         patcher = [args.patcher]
         if not args.patcher:
             def patcher_step():
                 patcher[0] = build_patcher(args)
-            steps.append(("Build update patch tool", patcher_step))
+            steps.append(Step("Build update patch tool", patcher_step))
         if overlay:
-            steps.append(("Apply update", lambda: stage_overlay(args.game_dir, update_dir, patcher[0])))
+            steps.append(Step("Apply update", lambda: stage_overlay(args.game_dir, update_dir, patcher[0])))
         else:
-            steps.append(("Apply update", lambda: stage(args.game_dir, update_dir, args.game_dir_update, patcher[0])))
+            steps.append(Step("Apply update",
+                              lambda: stage(args.game_dir, update_dir, args.game_dir_update, patcher[0])))
+    # The SDK and the shader converter need nothing from the game folders: both are
+    # fetched and built while the disc is extracted and the update applied.
     if need_sdk:
-        sdk = argparse.Namespace(sdk_source=args.sdk_source, sdk_prefix=args.sdk_prefix, jobs=args.jobs,
-                                 profile=profile.id)
-        if WINDOWS:
-            steps.append(("Build ReXGlue SDK (one-time)", lambda: build_windows.build_sdk(sdk)))
-        elif MACOS:
-            import build_macos
-            sdk.arch = MACOS_ARCH
-            steps.append(("Build ReXGlue SDK (one-time)", lambda: build_macos.build_sdk(sdk, args.cmake)))
-        else:
-            import build_linux
-            steps.append(("Build ReXGlue SDK (one-time)", lambda: build_linux.build_sdk(sdk, args.cmake)))
+        sdk = Early(args, "sdk")
+        ahead.append(sdk)
+        steps.append(Step("Build ReXGlue SDK (one-time)", sdk.finish))
     if need_converter:
-        steps.append(("Build shader converter (one-time)", lambda: build_converter(args)))
-    if compile_needed:
-        for variant in args.variants:
+        converter = Early(args, "converter")
+        ahead.append(converter)
+        steps.append(Step("Build shader converter (one-time)", converter.finish))
+    if compile_needed and getattr(args, "shared_guest", False):
+        if not shutil.which("ld.lld"):
+            raise BuildError("--shared-guest requires ld.lld")
+        steps.append(Step("Generate Base and Update", lambda: generate_shared(args)))
+        steps.append(Step("Compile shared guest and link requested hosts",
+                          lambda: rexglue_basic.build_shared(args, run)))
+    elif compile_needed:
+        # The first variant generates its own sources as it starts. The other set of
+        # generated sources (base or update), when a later variant needs it written, is
+        # generated meanwhile: codegen runs on one core for most of its time.
+        first = codegen_kind(args.variants[0])
+        later = {}
+        for kind in dict.fromkeys(codegen_kind(v) for v in args.variants):
+            # The 0.15 SDK schedules its own codegen through CMake.
+            if getattr(args, "rexglue_015", False):
+                break
+            if kind != first and (args.regenerate or not codegen_title_update.stamp_current(kind)):
+                later[kind] = Early(args, f"codegen-{kind}")
+        for index, variant in enumerate(args.variants):
             label = (LABELS[variant.removesuffix("-plain")] + " (basic)"
                      if variant in getattr(args, "basic_variants", ()) else LABELS[variant])
             label += f", {profile.label}" if profile.id != "normal" else ""
-            steps.append((f"Build {label} (codegen and compile)", lambda v=variant: build_and_stage(args, v)))
+            codegen = later.pop(codegen_kind(variant), None)
+            steps.append(Step(f"Build {label} (codegen and compile)",
+                              lambda v=variant, c=codegen: build_and_stage(args, v, c),
+                              starts=list(later.values()) if index == 0 else ()))
+    if steps:
+        steps[0].starts[:0] = ahead
     return steps
 
 
@@ -421,10 +606,23 @@ def main(argv=None):
                         help="Print the ReXGlue SDK state (pinned commit, missing/stale/current) and the "
                              "profile's own tools as JSON and stop")
     parser.add_argument("--check", action="store_true", help="Validate inputs and tools, list the steps, and stop")
+    parser.add_argument("--task", choices=sorted(TASKS), help=argparse.SUPPRESS)  # see Early
     parser.add_argument("--basic", action="store_true",
                         help="Build basic: the game without the optional PC features or the Shadow renderer. "
                              "Executables without a verified port of those always build this way")
+    parser.add_argument("--rexglue-015", action="store_true",
+                        help="Build with stock RexGlue 0.15.0 on Linux without Shadow")
+    parser.add_argument("--shared-guest", action="store_true",
+                        help="Share generated functions across Base and Update on Linux 0.15 (defaults to both)")
     args = parser.parse_args(argv)
+    if args.shared_guest:
+        if args.data_only:
+            parser.error("--shared-guest requires a compile step")
+        args.rexglue_015 = True
+        if args.variants is None:
+            args.variants = "base,update"
+    if args.rexglue_015 and (HOST != "linux" or args.profile != "normal"):
+        parser.error("--rexglue-015 requires Linux and the normal profile")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.variants is None:
@@ -435,42 +633,62 @@ def main(argv=None):
         if unknown:
             parser.error(f"unknown variant(s): {', '.join(unknown)}")
     for notice in basic_variants(args):
-        print(notice, flush=True)
+        if not args.task and not args.print_sdk_status:
+            print(notice, flush=True)
+    if args.shared_guest and {codegen_kind(v) for v in args.variants} != {"base", "update"}:
+        parser.error("--shared-guest requires both base and update")
     for legacy in (ROOT / "game-update", ROOT / "game-tu2"):  # game-tu2 predates the rename
         if args.game_dir_update is None and legacy.exists() and update_ready(legacy):
             args.game_dir_update = legacy
-    source, prefix = default_sdk_paths(profile_of(args))
+    source, prefix = ((rexglue_basic.SOURCE, rexglue_basic.PREFIX) if args.rexglue_015
+                      else default_sdk_paths(profile_of(args)))
     args.sdk_source, args.sdk_prefix = args.sdk_source or source, args.sdk_prefix or prefix
     for name in ("iso", "title_update", "game_dir", "game_dir_update", "sdk_source", "sdk_prefix", "patcher"):
         value = getattr(args, name)
         if value is not None:
             setattr(args, name, value.expanduser().resolve())
     if args.print_sdk_status:
-        lock = sdk_patches.lock()
+        lock = rexglue_basic.lock() if args.rexglue_015 else sdk_patches.lock()
         if WINDOWS:
             build_windows.add_tool_paths()
         profile = profile_of(args)
-        converter = shader_converter.lock()
-        print(json.dumps({"state": sdk_state(args), "repository": lock["repository"], "commit": lock["commit"],
-                          "converter": {"state": converter_state(), "repository": converter["repository"],
-                                        "commit": converter["commit"]},
-                          "profile": {"id": profile.id, "label": profile.label, "summary": profile.summary,
-                                      "tools": profile.tool_status()}}))
+        status = {"state": sdk_state(args), "repository": lock["repository"], "commit": lock["commit"],
+                  "profile": {"id": profile.id, "label": profile.label, "summary": profile.summary,
+                              "tools": profile.tool_status()}}
+        if not args.rexglue_015:
+            converter = shader_converter.lock()
+            status["converter"] = {"state": converter_state(), "repository": converter["repository"],
+                                   "commit": converter["commit"]}
+        print(json.dumps(status))
         return
     try:
         if WINDOWS:
             # Finds clang, CMake and Ninja in their usual install folders (Visual Studio, LLVM).
             build_windows.add_tool_paths()
         args.cmake = shutil.which(args.cmake)
+        if args.task:
+            TASKS[args.task](args)
+            return
         steps = plan(args)
         if args.check:
             for index, (title, _) in enumerate(steps, 1):
                 print(f"{index}. {title}")
             print("Everything is already built." if not steps else "Inputs and tools look good.")
             return
-        for index, (title, action) in enumerate(steps, 1):
-            step(index, len(steps), title)
-            action()
+        early = [task for planned in steps for task in planned.starts]
+        if early and threading.current_thread() is threading.main_thread():
+            # A cancelled build (the launcher sends SIGTERM) must also end the Early tasks.
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+        try:
+            for index, planned in enumerate(steps, 1):
+                title, action = planned
+                step(index, len(steps), title)
+                for task in planned.starts:
+                    task.start()
+                action()
+        finally:
+            for task in early:
+                task.stop()
         print("::done::", flush=True)
         print("Build complete." if steps else "Everything is already built.")
     except (BuildError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:

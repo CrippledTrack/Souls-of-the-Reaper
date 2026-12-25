@@ -1,0 +1,20 @@
+[package]
+name = "sotr-launcher"
+version = "0.3.0"
+edition = "2021"
+
+[dependencies]
+iced = { version = "0.14", features = ["canvas", "tokio", "image-without-codecs"] }
+rfd = "0.17"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+dirs = "7"
+tokio = { version = "1", features = ["rt"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.dev]
+debug = 0
