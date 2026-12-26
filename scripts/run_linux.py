@@ -77,7 +77,9 @@ def launch_command(args, extra):
         _, update, xex = update_layout(game) if args.title_update else (game, None, game / "Default.xex")
         plain = args.basic or args.plain
         host = rexglue_basic.host_dir(bool(args.title_update), plain)
-        if getattr(args, "shared_guest", False):
+        if getattr(args, "native_variants", False):
+            host = rexglue_basic.native_host_dir(getattr(args, "shared_guest", False), plain)
+        elif getattr(args, "shared_guest", False):
             host = rexglue_basic.shared_host_dir(bool(args.title_update), plain)
         command = [str(host / "diablo3"),
                    f"--title.game_root={game}", f"--title.entry={xex.relative_to(game).as_posix()}",
@@ -144,6 +146,7 @@ def main():
     mode.add_argument("--extra-features", action="store_true",
                       help="Switch on the optional PC menu settings and read the saved render scale")
     parser.add_argument("--rexglue-015", action="store_true", help="Run the Linux 0.15.0 host without Shadow")
+    parser.add_argument("--native-variants", action="store_true", help="Run the native Base and Update host")
     parser.add_argument("--shared-guest", action="store_true", help="Run the shared guest Linux 0.15 build")
     mode.add_argument("--basic", action="store_true", help="Run the stock RexGlue 0.15.0 basic build")
     mode.add_argument("--plain", action="store_true",
@@ -161,7 +164,9 @@ def main():
     parser.add_argument("--import-ps3-save", type=pathlib.Path,
                         help="Import a PS3 save once into a separate update state, then reuse it")
     args, extra = parser.parse_known_args()
-    if args.shared_guest:
+    if args.native_variants and not (args.basic or args.shared_guest):
+        parser.error("--native-variants requires --basic or --shared-guest")
+    if args.shared_guest or args.native_variants:
         args.rexglue_015 = True
     if args.basic or args.rexglue_015:
         if args.probe or args.render_smoke:
@@ -185,13 +190,19 @@ def main():
             name = "souls-of-the-reaper-tu2"  # saves created before the folder was renamed
         if args.import_ps3_save:
             name += "-ps3-import"
-        if args.shared_guest:
+        if args.native_variants:
+            name += "-native-shared" if args.shared_guest else "-native"
+        elif args.shared_guest:
             name += "-shared"
         if args.basic or args.rexglue_015:
             name += "-basic-015" if args.basic or args.plain else "-normal-015"
         args.state_dir = data_home / name
     command = launch_command(args, extra)
     if not pathlib.Path(command[0]).is_file():
+        if args.native_variants:
+            flag = " --shared-guest" if args.shared_guest else ""
+            basic = " --basic" if args.basic or args.plain else ""
+            parser.error("Executable missing; run scripts/build_client.py --native-variants" + flag + basic)
         if args.shared_guest:
             flag = " --basic" if args.basic or args.plain else ""
             parser.error("Executable missing; run scripts/build_client.py --shared-guest" + flag)

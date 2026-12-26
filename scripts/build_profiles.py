@@ -17,6 +17,8 @@ lived in a separate profile, is part of every build now. To try something risky,
 add a profile rather than changing the normal build: users who never ask for the
 profile are not affected by its dependencies.
 """
+from __future__ import annotations
+
 import dataclasses
 import pathlib
 import platform

@@ -17,7 +17,7 @@ class RexGlueBasicTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.game = self.root / "USA disc"
 
     def test_distinct_manifests_and_rebuilds(self):

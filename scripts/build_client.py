@@ -443,6 +443,8 @@ def variant_build_dir(args, variant):
     """Where build_linux.py / build_windows.py / build_macos.py put a variant's executable for this profile."""
     update, plain = VARIANTS[variant]
     if getattr(args, "rexglue_015", False):
+        if getattr(args, "native_variants", False):
+            return rexglue_basic.native_host_dir(getattr(args, "shared_guest", False), plain)
         if getattr(args, "shared_guest", False):
             return rexglue_basic.shared_host_dir(update, plain)
         return rexglue_basic.host_dir(update, plain)
@@ -503,6 +505,8 @@ def plan(args):
                      for tool in profile.tool_status() if not tool["found"]]
     if problems:
         raise BuildError("\n".join(problems))
+    if need_sdk and HOST == "macos" and getattr(args, "native_variants", False):
+        raise BuildError("Use --sdk-prefix with the extracted RexGlue 0.15.0 mac-arm64 SDK.")
     if need_sdk and args.no_sdk_download:
         raise BuildError("The pinned ReXGlue SDK is not built yet and downloading it was not approved."
                          if sdk_state(args) == "missing" else
@@ -544,7 +548,14 @@ def plan(args):
         converter = Early(args, "converter")
         ahead.append(converter)
         steps.append(Step("Build shader converter (one-time)", converter.finish))
-    if compile_needed and getattr(args, "shared_guest", False):
+    if compile_needed and getattr(args, "native_variants", False):
+        if HOST == "linux" and not shutil.which("ld.lld"):
+            raise BuildError("--native-variants requires ld.lld")
+        label = "Build SDK-native Base and Update variants"
+        if args.shared_guest:
+            label += " and shared guest functions"
+        steps.append(Step(label, lambda: rexglue_basic.build_native(args, run)))
+    elif compile_needed and getattr(args, "shared_guest", False):
         if not shutil.which("ld.lld"):
             raise BuildError("--shared-guest requires ld.lld")
         steps.append(Step("Generate Base and Update", lambda: generate_shared(args)))
@@ -612,17 +623,22 @@ def main(argv=None):
                              "Executables without a verified port of those always build this way")
     parser.add_argument("--rexglue-015", action="store_true",
                         help="Build with stock RexGlue 0.15.0 on Linux without Shadow")
+    parser.add_argument("--native-variants", action="store_true",
+                        help="Build one Linux or Apple Silicon executable per host with SDK-native variant dispatch")
     parser.add_argument("--shared-guest", action="store_true",
-                        help="Share generated functions across Base and Update on Linux 0.15 (defaults to both)")
+                        help="Share generated functions across Base and Update on 0.15 (defaults to both)")
     args = parser.parse_args(argv)
-    if args.shared_guest:
+    if args.native_variants and not (args.basic or args.shared_guest):
+        parser.error("--native-variants requires --basic or --shared-guest")
+    if args.shared_guest or args.native_variants:
         if args.data_only:
-            parser.error("--shared-guest requires a compile step")
+            parser.error("A paired build requires a compile step")
         args.rexglue_015 = True
         if args.variants is None:
             args.variants = "base,update"
-    if args.rexglue_015 and (HOST != "linux" or args.profile != "normal"):
-        parser.error("--rexglue-015 requires Linux and the normal profile")
+    mac_native = HOST == "macos" and MACOS_ARCH == "arm64" and args.native_variants
+    if args.rexglue_015 and ((HOST != "linux" and not mac_native) or args.profile != "normal"):
+        parser.error("--rexglue-015 requires the normal profile on Linux or --native-variants on Apple Silicon")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.variants is None:
@@ -635,8 +651,8 @@ def main(argv=None):
     for notice in basic_variants(args):
         if not args.task and not args.print_sdk_status:
             print(notice, flush=True)
-    if args.shared_guest and {codegen_kind(v) for v in args.variants} != {"base", "update"}:
-        parser.error("--shared-guest requires both base and update")
+    if (args.shared_guest or args.native_variants) and {codegen_kind(v) for v in args.variants} != {"base", "update"}:
+        parser.error("A paired build requires both base and update")
     for legacy in (ROOT / "game-update", ROOT / "game-tu2"):  # game-tu2 predates the rename
         if args.game_dir_update is None and legacy.exists() and update_ready(legacy):
             args.game_dir_update = legacy

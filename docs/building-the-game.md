@@ -95,6 +95,113 @@ run `python3 scripts/run_linux.py --basic`. The basic executables live in
 Each folder's `normal/` subdirectory contains the corresponding PC host.
 Both hosts reuse the generated guest objects. Basic has separate user data.
 
+#### Linux audio with RexGlue 0.15.0
+
+Basic, Normal and Extras request 256 sample frames from SDL per callback
+(about 5.3 ms at 48 kHz). This matches the guest mixer period. The device
+may choose a different interval. An existing `SDL_AUDIO_DEVICE_SAMPLE_FRAMES`
+environment variable takes precedence. For a device that struggles with the
+short interval, try 512 for one launch.
+
+```sh
+SDL_AUDIO_DEVICE_SAMPLE_FRAMES=512 python3 scripts/run_linux.py --native-variants --shared-guest
+```
+
+Normal and Extras accept `--pc.audio_stats=true` to log stream count, queue
+depth, underruns, average queue latency and channel count twice a second.
+The underrun counter includes the silent interval before the first samples
+arrive. Watch for increases during playback. The SDK setting
+`--apu.max_queued_frames` controls the guest queue separately.
+
+#### Checking character creation on RexGlue 0.15.0
+
+The Basic and PC hosts wrap the SDL input driver in `port/basic/sdl_input.h`.
+During a pad read, RexGlue holds the input lock. The wrapper queues SDL event
+polling so the UI can take that lock when closing a system dialog. Recheck
+this workaround when upgrading the SDK. It assumes the only synchronous UI
+request during SDL pad polling is `SDL_PumpEvents`.
+
+To test on Base and Update, use a disposable `--app.user_root` for each run.
+Create a hero, enter a name and press Enter. Open Switch Hero from the main
+menu and check that the new name appears and navigation works. Repeat after
+canceling the name dialog and dismissing any blank-name message.
+
+#### Native variant prototype for Linux Basic
+
+With Base and the USA update staged, use the stock 0.15.0 variant mechanism
+to build one executable. This path needs LLVM's `ld.lld` on PATH.
+
+```sh
+python3 scripts/build_client.py --basic --native-variants
+python3 scripts/run_linux.py --basic --native-variants
+python3 scripts/run_linux.py --basic --native-variants --title-update usa
+```
+
+Both commands run `port/out/build/linux-native-015/diablo3`. The run script
+selects the game entry and update mount. RexGlue then checks the executable's
+section digest and logs the selected variant. Each release has a separate
+default user data directory. For a separately staged update folder, also pass
+`--game-dir /path/to/update-folder` when launching Update.
+
+The build generates a local manifest and named function and address tables
+from the existing version profiles. By default, both guest trees under
+`port/basic/generated/native/` compile in full. To compile matching functions
+once inside the same executable, add `--shared-guest` to both commands.
+This combination requires Python 3.9 or newer.
+
+```sh
+python3 scripts/build_client.py --basic --native-variants --shared-guest
+python3 scripts/run_linux.py --basic --native-variants --shared-guest
+python3 scripts/run_linux.py --basic --native-variants --shared-guest --title-update usa
+```
+
+The combined executable lives at `port/out/build/linux-native-shared-015/diablo3`.
+RexGlue generates both variants in one invocation. Matching runs alongside
+compilation of the image metadata. Named functions stay private to each
+release. When RexGlue attaches a title, the shared functions use that title's
+return addresses, integer operands, code bounds and version-specific call
+targets. Basic keeps a separate user data directory.
+
+#### Native Normal and Extras on Linux
+
+With both versions staged, omit `--basic` to build the PC host. The same
+executable serves Base and Update, with Extras enabled at launch.
+
+```sh
+python3 scripts/build_client.py --native-variants --shared-guest
+python3 scripts/run_linux.py --native-variants --shared-guest
+python3 scripts/run_linux.py --native-variants --shared-guest --extra-features
+python3 scripts/run_linux.py --native-variants --shared-guest --extra-features --title-update usa
+```
+
+The PC executable is `port/out/build/linux-native-shared-015/normal/diablo3`.
+To also link Basic in the same build, add
+`--variants base,update,base-plain,update-plain` to the build command.
+Both hosts reuse the same guest objects. The PC hooks compile once against
+RexGlue's named functions and addresses. Each release keeps its own code
+signatures and structure offsets. Normal leaves Extras disabled and forwards
+the hooks to the selected release's originals. The launcher and Shadow are
+outside this prototype. Apple Silicon testing so far covers Basic only.
+
+#### Apple Silicon Basic benchmark
+
+The same native variant prototype supports an ARM64 Mac with Xcode Command
+Line Tools, CMake 3.25 or newer, Ninja and Python 3.9 or newer. Extract the
+RexGlue 0.15.0 `mac-arm64` SDK and point `--sdk-prefix` at the folder
+containing `bin/rexglue`. Use the staged Base and USA update folders above.
+
+```sh
+python3 scripts/build_client.py --basic --native-variants --shared-guest \
+    --sdk-prefix "$PWD/sdk/mac-arm64" --jobs 6 --regenerate
+```
+
+Apple Clang and the Apple linker use a Mach-O alias list for shared functions.
+The executable goes in `port/out/build/macos-arm64-native-shared-015/`.
+For a clean benchmark, use a fresh source tree with no generated files or
+build outputs. Keep the game and SDK outside that tree and pass their paths
+with `--game-dir` and `--sdk-prefix`. The `--regenerate` flag alone reruns
+code generation and allows Ninja to reuse unchanged objects.
+
 #### Shared guest builds for Basic, Normal and Extras
 
 With both game versions staged, Linux users can compile matching guest functions

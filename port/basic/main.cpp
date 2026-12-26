@@ -1,9 +1,19 @@
+#include "sdl_input.h"
 #include <rex/app/title_app.h>
 #include <rex/filesystem/file_system.h>
+#if REX_PLATFORM_LINUX
+#include <rex/apu/audio_driver.h>
+#include <cstdlib>
+#include <string>
+#endif
 
+#ifdef SOULS_NATIVE_VARIANTS
+#include "diablo3_init.h"
+#else
 // Both SDK-generated init files export this entry point. Including diablo3_init.h
 // here would also pull in the title-specific PPC configuration and every guest declaration.
 rex::kernel::RecompiledModule& GetRecompiledModule();
+#endif
 
 #ifdef SOULS_ENABLE_EXTRA_FEATURES
 #include "pc_startup.h"
@@ -13,9 +23,27 @@ rex::kernel::RecompiledModule& GetRecompiledModule();
 
 class Diablo3App final : public rex::app::TitleApp {
  public:
-  Diablo3App() : TitleApp("diablo3", GetRecompiledModule()) {}
+#ifdef SOULS_NATIVE_VARIANTS
+  Diablo3App() : TitleApp("diablo3", GetRecompiledModules())
+#else
+  Diablo3App() : TitleApp("diablo3", GetRecompiledModule())
+#endif
+  {
+#if REX_PLATFORM_LINUX
+    // Request one guest mix period per SDL pull before Init opens audio.
+    // Larger pulls bunch the guest callbacks together and cause crackling.
+    // Preserve any explicit SDL buffer size from the environment.
+    const auto frames = std::to_string(rex::apu::kAudioChannelSamples);
+    ::setenv("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", frames.c_str(), 0);
+#endif
+  }
 
  protected:
+  void OnRegisterModules(std::vector<rex::IModule*>& modules) override {
+    TitleApp::OnRegisterModules(modules);
+    modules.push_back(&input_module_);
+  }
+
 #ifdef SOULS_ENABLE_EXTRA_FEATURES
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     REX_TRY_VOID(TitleApp::OnConfigure(settings));
@@ -34,7 +62,7 @@ class Diablo3App final : public rex::app::TitleApp {
   }
 
   void OnTitleUnload(rex::kernel::TitleRuntime& title) override {
-    d3::features::ResetGlyphs();
+    d3::features::ResetTitleFeatures();
     TitleApp::OnTitleUnload(title);
   }
 #endif
@@ -59,6 +87,9 @@ class Diablo3App final : public rex::app::TitleApp {
     }
     return TitleApp::OnTitleLaunch(title);
   }
+
+ private:
+  d3::SdlInputModule input_module_;
 };
 
 REX_TITLE_APP(Diablo3App)

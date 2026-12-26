@@ -4,6 +4,37 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(rexglue 0.15.0 EXACT REQUIRED CONFIG)
+# Stock SDK variant dispatch, isolated from the two single-title trees.
+if(SOULS_NATIVE_VARIANTS)
+    rexglue_project(native OUTPUT_DIR generated/native)
+    set(hosts diablo3)
+    add_executable(diablo3 main.cpp)
+    if(SOULS_ENABLE_EXTRA_FEATURES)
+        if(NOT SOULS_SHARE_NATIVE)
+            message(FATAL_ERROR "Native PC features require shared guest compilation")
+        endif()
+        include(pc.cmake)
+        add_executable(diablo3_pc main.cpp pc_startup.cpp ../src/features/pc_features_storage.cpp)
+        souls_configure_native_pc(diablo3_pc)
+        set_target_properties(diablo3_pc PROPERTIES OUTPUT_NAME diablo3
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/normal")
+        list(APPEND hosts diablo3_pc)
+    endif()
+    if(SOULS_SHARE_NATIVE AND GENERATED_SOURCES)
+        include(shared/native.cmake)
+        # The split targets replace the SDK's default object library.
+        set(REXGLUE_ENTRYPOINT_GENERATED_SOURCES "")
+    endif()
+    foreach(host IN LISTS hosts)
+        target_compile_definitions(${host} PRIVATE SOULS_NATIVE_VARIANTS=1)
+        if(SOULS_SHARE_NATIVE AND GENERATED_SOURCES)
+            link_native_guest(${host})
+        endif()
+        rexglue_setup_target(${host})
+    endforeach()
+    return()
+endif()
+
 # Keep each local manifest and its generated sources together. The SDK tracks
 # the manifest, executable and included function hints through its depfile.
 if(SOULS_TITLE_UPDATE)

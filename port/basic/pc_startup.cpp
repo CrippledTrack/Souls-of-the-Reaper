@@ -2,6 +2,7 @@
 #include "pc_features.h"
 #include "pc_features_logic.h"
 
+#include <rex/apu/audio_system.h>
 #include <rex/gpu/graphics_system.h>
 #include <rex/hid/input_system.h>
 #include <rex/logging/log_category.h>
@@ -66,6 +67,14 @@ void UpdatePC() {
   if (now < next)
     return;
   next = now + milliseconds(500);
+  if (Options().audio_stats.Get()) {
+    if (auto* audio = REX_AUDIO()) {
+      const auto mix = audio->GetStats();
+      REXLOG_INFO("Audio stats: streams={} queued={} max={} underruns={} latency_us={} channels={}",
+                  mix.open_streams, mix.queued_frames, audio->GetSettings().max_queued_frames.Get(),
+                  mix.underruns, mix.latency_us, audio->GetOutputChannels());
+    }
+  }
   auto& graphics = *REX_GRAPHICS();
   const auto stats = graphics.GetFrameStats();
   if (!stats.frame_count)

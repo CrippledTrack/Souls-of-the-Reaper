@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import rexglue_basic
@@ -195,3 +196,35 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
             return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
 
         self.assertEqual(outputs(self.out), outputs(parallel))
+
+    def test_native_split_binds_both_variants(self):
+        (self.root / "sources.cmake").write_text(
+            "".join(f"  ${{CMAKE_CURRENT_LIST_DIR}}/{v}/{self.shard}\n" for v in ("base", "update")))
+        for variant in ("base", "update"):
+            folder = self.root / variant
+            (folder / "diablo3_pch.h").rename(folder / "diablo3_image.h")
+            shard = folder / self.shard
+            text = shard.read_text().replace("sub_", variant + "_sub_")
+            text = text.replace("REX_MUSTTAIL", f"{variant}_D3_test(ctx, base);\n\tREX_MUSTTAIL")
+            shard.write_text(text + f"\nDEFINE_REX_FUNC({variant}_D3_test) {{\n}}\n")
+        with patch.object(shared_guest.sys, "platform", "linux"):
+            shared_guest.split(self.root, self.out, native=True)
+        with patch.object(shared_guest.sys, "platform", "darwin"):
+            shared_guest.split(self.root, self.out, native=True)
+        self.assertEqual((self.out / "aliases.list").read_text().splitlines(), [
+            "_shared_base_sub_823B0000 _base_sub_823B0000",
+            "_shared_base_sub_823B0000 _update_sub_823B1000",
+        ])
+        common = (self.out / "common" / self.shard).read_text()
+        self.assertIn("ctx.lr = d3_guest->pc[0];", common)
+        self.assertIn("ctx.r1.s64 = d3_guest->imm[0];", common)
+        self.assertIn("REX_MUSTTAIL return d3_guest->calls[1](ctx, base);", common)
+        self.assertNotIn("D3_test", common)
+        aliases = (self.out / "aliases.ld").read_text()
+        for variant, addr in [("base", "823B0000"), ("update", "823B1000")]:
+            self.assertIn(f"{variant}_sub_{addr} = shared_base_sub_823B0000;", aliases)
+            folder = self.out / variant
+            self.assertIn(f"DEFINE_REX_FUNC({variant}_D3_test)", (folder / self.shard).read_text())
+            operands = (folder / "operands.cpp").read_text()
+            self.assertIn(f"{variant}_D3_test,\n{variant}_sub_{addr[:-1]}4", operands)
+            self.assertIn(f"0x{addr}", operands)
