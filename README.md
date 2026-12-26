@@ -16,6 +16,10 @@ Download the latest release from the [Releases](../../releases) page, extract th
 
 Detailed guides live in [`docs/`](docs/README.md): [building the game](docs/building-the-game.md) and [building the launcher](docs/building-the-launcher.md).
 
+Stock RexGlue 0.16.0 is a [Git submodule](third_party/rexglue-sdk).
+The first Linux build initializes it and its dependencies automatically when
+the SDK needs building. A regular clone is enough.
+
 On Linux or Windows, one command builds everything from your own disc image (and,
 optionally, the USA Title Update package). The current launcher requires `--rexglue-016` and supports game compilation on Linux. See [the 0.16.0 instructions](docs/building-the-game.md#linux-builds-with-rexglue-0160). The following command builds the older patched runtime:
 
@@ -38,9 +42,8 @@ optional PC features), compiled without the Shadow renderer, so the launcher off
 `--basic` to `build_client.py` to build any executable this way (`build_linux.py`,
 `build_windows.py` and `build_macos.py` take `--basic` too).
 
-The [Tauri release launcher](launcher/tauri/README.md) discovers separate
-0.16.0 hosts. Use the [Linux run script](docs/building-the-game.md#native-normal-and-extras-on-linux)
-for combined Base and Update executables.
+The [Tauri release launcher](launcher/tauri/README.md) supports separate
+0.16.0 hosts and [combined Base and Update builds](docs/building-the-game.md#native-normal-and-extras-on-linux).
 The patched SDK options and profile controls below apply to older builds.
 
 ### Linux (Vulkan)

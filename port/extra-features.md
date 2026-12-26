@@ -69,14 +69,25 @@ Normal. These commands use one PC executable and the stock SDK setting
 `--pc.extra_features=true` for Extras. Add `--basic` to the build and launch
 commands and omit `--extra-features` for the separate hook-free executable.
 
-Both profiles supply the same function and data names. The native manifest
-prefixes each name with `D3_`. In `pc_features.cpp`, `D3_HOOK(name)` binds
-one raw SDK hook to both variants. Use `D3_ORIGINAL(name)` inside a hook
-to call the selected original and `D3_CALL(name)` for other named functions.
-`D3_ADDRESS(name)` reads the SDK address slot after load. `D3_LAYOUT(name)`
-reads a structure offset from the active profile. The matcher keeps named
-functions private so the linker can bind the hooks. Signature and string
-checks run on first use and reset on title unload.
+All stock builds use the same SDK function and address names, generated from
+the two JSON profiles with a `D3_` prefix. The shared compiler keeps named
+functions private so the linker can still bind each hook. Omit `--shared-guest`
+to build or run a native host without function matching.
+
+In stock RexGlue 0.16 builds, `pc_features.cpp` uses four typed `REX_HOOK`
+replacements for selector count, initialization, change handling, and localized
+text. Four `REX_DETOUR` wrappers handle the Video menu builder, selector row
+labels, and resource lookups by name and pair. Guest helpers use `REX_IMPORT`.
+Imports with the `__imp__` prefix call the original guest implementation so
+extra glyph lookups bypass the detours.
+
+Only `version_format_call` uses `D3_HOOK` and `D3_ORIGINAL` in stock builds.
+It forwards the variadic formatter's arguments through the raw guest context.
+
+`REX_GUEST_GLOBAL` reads the options owner. In a combined host the SDK-bound
+address of that global selects the profile for signatures and structure
+offsets. The two profiles must have distinct owner addresses. Signature and
+string checks run on first use and reset on title unload.
 
 To compile **without** any of the extra code, build a plain executable with
 `--no-extra-features`. It is written to a

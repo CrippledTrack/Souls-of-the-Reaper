@@ -16,6 +16,7 @@ export function createBuildPanel(ctx, settingsPanel) {
   const buildPanel = el('buildPanel');
   const buildInputs = ['buildIso', 'buildTitleUpdate', 'buildCmake'];
   const optUpdate = el('optUpdate');
+  const optBoth = el('optBoth');
   const optExtras = el('optExtras');
   const buildStep = el('buildStep');
   const buildLog = el('buildLog');
@@ -36,13 +37,11 @@ export function createBuildPanel(ctx, settingsPanel) {
   if (caps.platform === 'windows') el('cmakeLabel').hidden = true;
   el('openBuild').hidden = !caps.canBuild;
 
-  // The title update is an overlay on the base game files (always extracted, never
-  // modified), so the panel asks for what to compile, not for four peer builds: the
-  // update when it is ticked, otherwise the base game, and the optional PC features
-  // apply to either. Only that one executable is compiled (the update needs the base
-  // game's files, not its build), which halves the compile time of a full build.
-  // The result is the build_client.py variant ids.
-  const selectedVariants = () => [`${optUpdate.checked ? 'update' : 'base'}${optExtras.checked ? '' : '-plain'}`];
+  const canPair = () => caps.platform === 'linux' && optUpdate.checked;
+  const selectedVariants = () => {
+    const titles = canPair() && optBoth.checked ? ['base', 'update'] : [optUpdate.checked ? 'update' : 'base'];
+    return titles.map(title => optExtras.checked ? title : title + '-plain');
+  };
   // Version (standalone launchers only): the stable release, or Development, the
   // launcher's own version (when its sources can be fetched). A source checkout
   // builds itself.
@@ -66,8 +65,12 @@ export function createBuildPanel(ctx, settingsPanel) {
   function updateSummary() {
     const variants = selectedVariants();
     const update = variants.some(v => v.startsWith('update')), plain = variants[0].endsWith('-plain');
+    el('bothRow').hidden = !canPair();
+    const summary = variants.length === 2 ? (plain ? 'build.summary.bothPlain' : 'build.summary.both')
+      : update ? (plain ? 'build.summary.updatePlain' : 'build.summary.update')
+      : (plain ? 'build.summary.basePlain' : 'build.summary.base');
     el('buildSummary').textContent = [
-      t(update ? (plain ? 'build.summary.updatePlain' : 'build.summary.update') : (plain ? 'build.summary.basePlain' : 'build.summary.base')),
+      t(summary),
       optUpdate.checked ? t('build.summary.overlay') : '',
       // A launcher outside a checkout fetches what it builds: say which version.
       !caps.standalone ? ''
@@ -75,7 +78,7 @@ export function createBuildPanel(ctx, settingsPanel) {
           : caps.stable ? t('build.summary.stable', { tag: caps.stable.tag }) : '',
     ].filter(Boolean).join(' ');
   }
-  [optUpdate, optExtras].forEach(box => box.addEventListener('change', updateSummary));
+  [optUpdate, optBoth, optExtras].forEach(box => box.addEventListener('change', updateSummary));
   function titleUpdateAdded() { optUpdate.checked = true; updateSummary(); }
   el('buildTitleUpdate').addEventListener('change', event => {
     if (/** @type {HTMLInputElement} */ (event.target).value.trim()) titleUpdateAdded();

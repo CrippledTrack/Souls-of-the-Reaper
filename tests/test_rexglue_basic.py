@@ -1,7 +1,9 @@
 """Tests for the stock SDK path. No game assets or SDK checkout required."""
 import argparse
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +21,54 @@ class RexGlueBasicTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.game = self.root / "USA disc"
+
+    def test_archive_and_launcher_pin_matches_submodule(self):
+        if not (basic.ROOT / ".git").exists():
+            self.skipTest("Source archive")
+        fallback = json.loads((basic.PROJECT / "rexglue.lock.json").read_text())
+        self.assertEqual(basic.lock(), fallback)
+        url = subprocess.check_output(
+            ["git", "config", "-f", basic.ROOT / ".gitmodules", "--get",
+             f"submodule.{basic.SUBMODULE}.url"], text=True).strip()
+        self.assertEqual(url, fallback["repository"])
+
+    @patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file"})
+    def test_fresh_submodule_with_nested_dependency_and_local_edits(self):
+        def run(*args):
+            return subprocess.check_output(list(map(str, args)), text=True, stderr=subprocess.PIPE).strip()
+
+        def commit(path):
+            run("git", "-C", path, "add", ".")
+            run("git", "-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                "-c", "commit.gpgsign=false", "commit", "-m", "fixture")
+            return run("git", "-C", path, "rev-parse", "HEAD")
+
+        dep, sdk, parent, root = (self.root / p for p in ("dep", "sdk", "parent", "fresh clone"))
+        for repo in (dep, sdk, parent):
+            run("git", "init", repo)
+        (dep / "data").write_text("original")
+        commit(dep)
+        run("git", "-C", sdk, "submodule", "add", dep, "nested")
+        revision = commit(sdk)
+        run("git", "-C", parent, "submodule", "add", sdk, basic.SUBMODULE)
+        (parent / "rexglue.lock.json").write_text(json.dumps({"commit": "archive-only"}))
+        commit(parent)
+        run("git", "clone", parent, root)
+        source = root / basic.SUBMODULE
+        with patch.multiple(basic, ROOT=root, PROJECT=root, SOURCE=source):
+            pinned = basic.lock()
+            self.assertEqual(pinned["commit"], revision)
+            self.assertFalse((source / ".git").exists())
+            basic.prepare_sdk(source, pinned, run)
+            basic.prepare_sdk(source, pinned, lambda *args: self.fail(f"Unexpected update: {args}"))
+            data = source / "nested/data"
+            self.assertEqual(data.read_text(), "original")
+            data.write_text("local edit")
+            with self.assertRaisesRegex(ValueError, "Local changes"):
+                basic.prepare_sdk(source, pinned, run)
+            self.assertEqual(data.read_text(), "local edit")
+        with patch.multiple(basic, ROOT=self.root, PROJECT=root):
+            self.assertEqual(basic.lock()["commit"], "archive-only")
 
     def test_distinct_manifests_and_rebuilds(self):
         with patch.object(basic, "PROJECT", self.root):

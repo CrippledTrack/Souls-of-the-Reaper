@@ -7,13 +7,16 @@ they can be tested. Older patched executables are ignored.
 ## Build the game
 
 Open ⚙ and choose **Build from disc image…**. Select your USA Ultimate Evil Edition
-ISO and, for the update, your USA Title Update package. **Title Update** builds
-only the update executable. It reads the original disc files and the overlay
-in `game/update/`. You can build Base separately without extracting the disc again.
+ISO and, for the update, your USA Title Update package. **Title Update** alone
+builds Update using the disc files and the overlay in `game/update/`. On Linux,
+check **Include Base in the same executable** to build both with native
+variants and shared guest compilation. This requires LLVM's `ld.lld`.
 
 With **Optional PC features** checked, one Normal executable offers two menu
 choices, with and without Extras. Uncheck it to compile a separate Basic executable.
-The launcher lists all installed variants under Game Version.
+The launcher lists each title and mode once under Game Version. If separate
+and combined executables coexist, it uses the most recently modified executable
+for that title and mode. Each title keeps its own save directory.
 
 | Game Version | Linux executable under `port/out/build/` |
 | --- | --- |
@@ -21,10 +24,12 @@ The launcher lists all installed variants under Game Version.
 | Base (Basic) | `linux-basic-016/diablo3` |
 | Update, Update + Extras | `linux-basic-update-016/normal/diablo3` |
 | Update (Basic) | `linux-basic-update-016/diablo3` |
+| Both titles, Normal and Extras | `linux-native-shared-016/normal/diablo3` |
+| Both titles, Basic | `linux-native-shared-016/diablo3` |
 
 The panel calls [build_client.py](../../scripts/build_client.py) with
 `--rexglue-016` for both SDK checks and compilation. It asks before downloading
-the SDK pinned in [rexglue.lock.json](../../port/basic/rexglue.lock.json).
+the [RexGlue submodule](../../third_party/rexglue-sdk) and its dependencies.
 See [Building the game](../../docs/building-the-game.md#linux-builds-with-rexglue-0160)
 for command-line examples. Shadow, the shader converter, patched presentation
 effects and the patched profile selector are unavailable with this SDK.

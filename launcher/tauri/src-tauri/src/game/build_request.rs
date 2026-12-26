@@ -33,7 +33,7 @@ pub struct BuildRequest {
 /// folders. The script compiles with build_linux.py or build_windows.py,
 /// whichever matches the host.
 pub fn build_client_arguments(
-    _platform: Platform,
+    platform: Platform,
     repo: &Path,
     request: &BuildRequest,
     game: &Path,
@@ -66,6 +66,15 @@ pub fn build_client_arguments(
     }
     if request.variants.is_empty() {
         return Err(msg!("err.build.noVariant"));
+    }
+    // A native executable always contains both titles. Keep mixed requests
+    // (e.g. Base PC and Update Basic) and single-title builds independent.
+    let has = |name: &str| request.variants.iter().any(|v| v == name);
+    if platform == Platform::Linux
+        && has("base") == has("update")
+        && has("base-plain") == has("update-plain")
+    {
+        args.extend(["--native-variants".into(), "--shared-guest".into()]);
     }
     args.push(format!("--variants={}", request.variants.join(",")));
     if !request.download_sdk {
@@ -114,6 +123,20 @@ mod tests {
         .unwrap();
         assert!(!args.contains(&"--no-sdk-download".to_string()));
         assert!(!args.iter().any(|a| a.starts_with("--profile")), "every build is the normal one");
+    }
+
+    #[test]
+    fn paired_linux_requests_use_native_hosts() {
+        for variants in [vec!["base", "update"], vec!["update-plain", "base-plain"],
+                         BUILD_VARIANTS.to_vec(), vec!["update"], vec!["base", "update-plain"]] {
+            let args = build_client_arguments(Platform::Linux, Path::new("/r"), &request(&variants),
+                                              Path::new("/g"), Path::new("/g")).unwrap();
+            let paired = variants.contains(&"base") && variants.contains(&"update")
+                || variants.contains(&"base-plain") && variants.contains(&"update-plain");
+            for flag in ["--native-variants", "--shared-guest"] {
+                assert_eq!(args.iter().any(|arg| arg == flag), paired, "{variants:?}");
+            }
+        }
     }
 
     #[test]

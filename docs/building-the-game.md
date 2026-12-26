@@ -1,11 +1,13 @@
 # Building the game
 
-The game is an AOT recompilation of the Xbox 360 executable using a pinned [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (commit recorded in [`port/base/rexglue.lock.json`](../port/base/rexglue.lock.json)). A full build does, in order:
+The game is an AOT recompilation of the Xbox 360 executable. The
+[stock Linux build](#linux-builds-with-rexglue-0160) uses the RexGlue submodule.
+The older patched builds use [a separate SDK pin](../port/base/rexglue.lock.json).
 
 1. Extract the disc image into `game/` (verifying `Default.xex`).
 2. Optionally stage Title Update as a small overlay in `game/update/`.
-3. Clone, patch and build the pinned SDK into `tools/` (one-time).
-4. Run codegen into `port/generated/`, apply the hand patches (`scripts/apply_generated_patches.py`).
+3. Prepare and install the selected SDK under `tools/` (one-time).
+4. Generate guest code with RexGlue. Older builds also apply hand patches with `scripts/apply_generated_patches.py`.
 5. Compile the game into `port/out/build/<variant>/`.
 
 Every step is skipped when its output already exists, so an interrupted build can be resumed with the same command. Budget roughly 15 GiB of disk for a first build with update, and 12+ minutes for the first SDK build and codegen.
@@ -65,16 +67,31 @@ Useful flags: `-Backend vulkan` (default is Direct3D 12), `-VulkanPath fsi|host`
 
 ### Linux builds with RexGlue 0.16.0
 
-Select the [stock SDK](../port/basic/rexglue.lock.json) with `--rexglue-016`.
+Select the [stock SDK submodule](../third_party/rexglue-sdk) with `--rexglue-016`.
 The launcher always supplies this flag. Its Build panel is currently Linux-only.
 The shared guest prototype selects this SDK automatically. Other command-line builds
 without the flag still use the patched SDK.
 The 0.16.0 hosts use Vulkan and skip Shadow, XenosRecomp, and the patched SDK's
 profile and networking extensions.
 
-The first build compiles the pinned SDK in `port/out/sdk-016` and installs it
-in `tools/rex016-install`. If you supply `--sdk-prefix`, the SDK and game
-compiler must use matching C++ standard library versions.
+The first Linux build initializes `third_party/rexglue-sdk` and its nested
+dependencies automatically. To fetch them ahead of time, run
+`git submodule update --init --recursive -- third_party/rexglue-sdk`.
+The build uses `port/out/sdk-016-submodule` for CMake and installs the SDK in
+`tools/rex016-install`. Existing installs at the pinned revision remain valid.
+The old `tools/rexglue-sdk-016` checkout can stay in place.
+
+When building the SDK, the scripts stop if the checkout has local edits.
+For a development SDK, supply `--sdk-prefix /path/to/installed/sdk`. The SDK
+and game compiler must use matching C++ standard library versions.
+`--sdk-source` selects a separate checkout of the pinned revision.
+`--no-sdk-download` requires an already installed SDK.
+
+Git builds read the SDK revision from the parent repository's index, even
+before submodule initialization. When upgrading, stage the new submodule
+revision and update [the fallback lock](../port/basic/rexglue.lock.json)
+for source archives and launcher detection without Python. CI checks that
+the two agree. Shadow continues to use its separate patched checkout.
 
 Default save directories now end in `-normal-016` or `-basic-016`. To continue
 an existing character, copy the corresponding 0.15 user directory to the new
@@ -188,8 +205,13 @@ To also link Basic in the same build, add
 Both hosts reuse the same guest objects. The PC hooks compile once against
 RexGlue's named functions and addresses. Each release keeps its own code
 signatures and structure offsets. Normal leaves Extras disabled and forwards
-the hooks to the selected release's originals. The launcher and Shadow are
-outside this prototype. Apple Silicon testing on 0.16.0 is pending.
+the hooks to the selected release's originals. To compile both guest trees
+independently in one PC host, omit `--shared-guest` from the build and launch
+commands. That executable lives in `port/out/build/linux-native-016/normal/`.
+
+On Linux the Tauri launcher offers **Include Base in the same executable**
+under **Title Update**. It uses the shared native build and can also discover
+separate builds. Shadow remains separate. Apple Silicon testing on 0.16.0 is pending.
 
 #### Apple Silicon Basic benchmark
 

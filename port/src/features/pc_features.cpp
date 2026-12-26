@@ -1,16 +1,20 @@
 // Optional PC hooks shared by the base disc and verified USA update.
 // See port/extra-features.md for the executable and address audit.
-#ifdef SOULS_NATIVE_VARIANTS
+#ifdef SOULS_REXGLUE_016
 #include "diablo3_funcs.h"
 #include "diablo3_addresses.h"
-#include "shared/native_tables.h"
-#include "base/pc_features_version.h"
-#include "update/pc_features_version.h"
+#include <rex/kernel/memory_view.h>
 #define D3_HOOK(name) REX_HOOK_RAW(D3_##name)
-#define D3_CALL(name) D3_##name
 #define D3_ORIGINAL(name) __imp__D3_##name
 #define D3_ADDRESS(name) rex::ppc::AddressOf(D3_##name)
-#define D3_LAYOUT(name) (d3_guest == &base_tables ? ver::base::name : ver::update::name)
+#ifdef SOULS_NATIVE_VARIANTS
+#include "base/pc_features_version.h"
+#include "update/pc_features_version.h"
+#define D3_LAYOUT(name) (checks->is_base ? ver::base::name : ver::update::name)
+#else
+#include "pc_features_version.h"
+#define D3_LAYOUT(name) ver::name
+#endif
 #else
 #ifdef SOULS_TITLE_UPDATE
 #include "generated/update/diablo3_pch.h"
@@ -19,7 +23,6 @@
 #endif
 #include "pc_features_version.h"
 #define D3_HOOK(name) extern "C" void D3_FN_##name(PPCContext &ctx, uint8_t *base)
-#define D3_CALL(name) D3_FN_##name
 #define D3_ORIGINAL(name) D3_IMP_##name
 #define D3_ADDRESS(name) ver::name
 #define D3_LAYOUT(name) ver::name
@@ -47,6 +50,28 @@
 #include <optional>
 #include <string>
 #include <string_view>
+
+#ifdef SOULS_REXGLUE_016
+REX_GUEST_GLOBAL(rex::be_u32, OptionsOwner, D3_options_owner);
+REX_IMPORT(D3_option_descriptor_init, InitDescriptor, void(u32));
+REX_IMPORT(D3_option_descriptor_selector, MakeSelector, void(u32, u32, u32, u32, u32));
+REX_IMPORT(D3_options_insert, InsertOption, void(u32, u32));
+REX_IMPORT(D3_selector_set_index, SetSelectorIndex, void(u32, u32, u32));
+REX_IMPORT(D3_selector_control, SelectorControl, u32(u32));
+REX_IMPORT(D3_find_child_node, FindChild, void(u32, u32, u32));
+REX_IMPORT(D3_resolve_label, ResolveLabel, u32(u32));
+REX_IMPORT(D3_string_construct, MakeString, void(u32, u32));
+REX_IMPORT(D3_string_assign, AssignString, void(u32, u32));
+REX_IMPORT(D3_string_c_str, StringData, u32(u32));
+REX_IMPORT(__imp__D3_selector_count, OriginalCount, u32(u32));
+REX_IMPORT(__imp__D3_selector_init, OriginalInit, void(u32, u32));
+REX_IMPORT(__imp__D3_selector_changed, OriginalChanged, void(u32));
+REX_IMPORT(__imp__D3_localized_text, OriginalText, u32(u32, u32));
+REX_IMPORT(__imp__D3_resource_lookup_name, LookupName, u32(u32, u32));
+REX_IMPORT(__imp__D3_resource_lookup_pair, LookupPair, u32(u32));
+#else
+#include "legacy_pc_calls.h"
+#endif
 
 namespace {
 constexpr uint32_t kRenderOption = 100;
@@ -86,6 +111,7 @@ constexpr uint32_t MaskWord(uint32_t word) {
 // signature whose code reads as all zero is treated as unreadable, not wrong.
 struct TitleChecks {
   std::once_flag code, selector, format;
+  bool is_base = false;
   bool verified = false, selector_valid = false, format_valid = false;
 };
 std::optional<TitleChecks> checks{std::in_place};
@@ -118,9 +144,13 @@ bool VerifySignatures(uint8_t *base, const auto &signatures, unsigned count) {
 bool CodeVerified(uint8_t *base) {
   std::call_once(checks->code, [base] {
 #ifdef SOULS_NATIVE_VARIANTS
-    if (d3_guest == &base_tables)
+    // RexGlue binds the named globals to the active image before guest code runs.
+    static_assert(ver::base::kOptionsOwner != ver::update::kOptionsOwner);
+    const auto owner = D3_ADDRESS(options_owner);
+    checks->is_base = owner == ver::base::kOptionsOwner;
+    if (checks->is_base)
       checks->verified = VerifySignatures(base, ver::base::kCodeSignatures, ver::base::kCodeSignatureCount);
-    else if (d3_guest == &update_tables)
+    else if (owner == ver::update::kOptionsOwner)
       checks->verified = VerifySignatures(base, ver::update::kCodeSignatures, ver::update::kCodeSignatureCount);
 #else
     checks->verified = VerifySignatures(base, ver::kCodeSignatures, ver::kCodeSignatureCount);
@@ -193,6 +223,10 @@ Settings &settings() {
 // construction/assignment.
 void ConstructText(PPCContext &ctx, uint8_t *base, uint32_t destination,
                    std::string_view text, bool assign) {
+#ifdef SOULS_REXGLUE_016
+  rex::ppc::StackFrame stack(ctx, base);
+  const auto source = stack.PushString(text).GetGuestAddress();
+#else
   const auto previous = ctx.r1.u64;
   const auto frame =
       ctx.r1.u32 - ((static_cast<uint32_t>(text.size()) + 96) & ~15u);
@@ -201,13 +235,15 @@ void ConstructText(PPCContext &ctx, uint8_t *base, uint32_t destination,
     REX_STORE_U8(frame + 80 + i, i == text.size() ? 0 : text[i]);
   }
   ctx.r1.u64 = frame;
-  ctx.r3.u64 = destination;
-  ctx.r4.u64 = frame + 80;
+  const auto source = frame + 80;
+#endif
   if (assign)
-    D3_CALL(string_assign)(ctx, base);
+    AssignString(ctx, base, destination, source);
   else
-    D3_CALL(string_construct)(ctx, base);
+    MakeString(ctx, base, destination, source);
+#ifndef SOULS_REXGLUE_016
   ctx.r1.u64 = previous;
+#endif
 }
 
 std::string ReadText(uint8_t *base, uint32_t address, unsigned limit) {
@@ -270,8 +306,16 @@ std::string ExtrasLabel() {
   return label;
 }
 
+uint32_t ReadOptionsOwner([[maybe_unused]] uint8_t *base) {
+#ifdef SOULS_REXGLUE_016
+  return *OptionsOwner.GetHost();
+#else
+  return REX_LOAD_U32(D3_ADDRESS(options_owner));
+#endif
+}
+
 uint32_t CurrentDescriptor(uint8_t *base) {
-  const auto owner = REX_LOAD_U32(D3_ADDRESS(options_owner));
+  const auto owner = ReadOptionsOwner(base);
   if (!owner)
     return 0;
   const auto vector = REX_LOAD_U32(owner + D3_LAYOUT(active_descriptor_vector));
@@ -319,16 +363,18 @@ bool ShadowRendererActive() {
 #endif
 }
 
-// Strong definitions override only these weak generated aliases when linked.
-// Each hook hands straight back to the original function unless the
-// `extra_features` cvar is set, so one binary serves both modes.
+// Both modes always run the game's menu builder before adding rows.
+#ifdef SOULS_REXGLUE_016
+REX_DETOUR(D3_video_options_build, void, (PPCContext &ctx, u32 owner)) {
+  original(ctx, owner);
+  auto *base = rex::ppc::GetBoundThread().base;
+#else
 D3_HOOK(video_options_build) {
-  if (!Active(base)) {
-    D3_ORIGINAL(video_options_build)(ctx, base);
-    return;
-  }
   const auto owner = ctx.r3.u32;
   D3_ORIGINAL(video_options_build)(ctx, base);
+#endif
+  if (!Active(base))
+    return;
   const auto saved = ctx;
   const auto frame = ctx.r1.u32 - 512;
   REX_STORE_U32(frame, ctx.r1.u32);
@@ -337,21 +383,13 @@ D3_HOOK(video_options_build) {
   for (const auto option : {kRenderOption, kWindowOption}) {
     if (option == kRenderOption && !render_option)
       continue;
-    ctx.r3.u64 = frame + 96;
-    D3_CALL(option_descriptor_init)(ctx, base);
+    InitDescriptor(ctx, base, frame + 96);
     ConstructText(ctx, base, frame + 160,
                   option == kRenderOption ? kRenderKey : kWindowKey, false);
     ConstructText(ctx, base, frame + 176,
                   option == kRenderOption ? kTooltipKey : kWindowTooltipKey, false);
-    ctx.r3.u64 = frame + 96;
-    ctx.r4.u64 = 1; // Native left/right selector.
-    ctx.r5.u64 = frame + 160;
-    ctx.r6.u64 = frame + 176;
-    ctx.r7.u64 = option;
-    D3_CALL(option_descriptor_selector)(ctx, base);
-    ctx.r3.u64 = owner + D3_LAYOUT(video_vector);
-    ctx.r4.u64 = frame + 96;
-    D3_CALL(options_insert)(ctx, base);
+    MakeSelector(ctx, base, frame + 96, 1, frame + 160, frame + 176, option);
+    InsertOption(ctx, base, owner + D3_LAYOUT(video_vector), frame + 96);
   }
   // The constructor consumes both key strings, and insertion consumes the
   // temporary descriptor. Do not destroy those temporaries a second time.
@@ -361,155 +399,174 @@ D3_HOOK(video_options_build) {
                             : "window mode (render resolution left out: Shadow renderer)");
 }
 
-// Selector model: option ID at +4, count in vtable slot 0.
+// Custom selector IDs are nonzero. Disabled or unverified titles always
+// fall through to the game's original selector implementation.
+static uint32_t SelectorOption(uint8_t *base, uint32_t model) {
+  if (!Active(base))
+    return 0;
+  const auto option = REX_LOAD_U32(model + D3_LAYOUT(selector_option_id));
+  return option == kRenderOption || option == kWindowOption ? option : 0;
+}
+
+static uint32_t SelectedIndex(uint32_t option) {
+  return (option == kRenderOption ? settings().selected
+                                  : d3::features::SelectedWindowMode()) - 1;
+}
+
+#ifdef SOULS_REXGLUE_016
+static u32 CountRows(u32 model) {
+  const auto option = SelectorOption(rex::ppc::GetBoundThread().base, model);
+  return option ? (option == kRenderOption ? 3 : 2) : OriginalCount(model);
+}
+REX_HOOK(D3_selector_count, CountRows);
+
+static void InitSelector(u32 model, u32 control) {
+  const auto option = SelectorOption(rex::ppc::GetBoundThread().base, model);
+  if (!option)
+    return OriginalInit(model, control);
+  SetSelectorIndex(control, SelectedIndex(option), 0); // No change callback.
+}
+REX_HOOK(D3_selector_init, InitSelector);
+#else
 D3_HOOK(selector_count) {
-  if (!Active(base)) {
-    D3_ORIGINAL(selector_count)(ctx, base);
-    return;
-  }
-  const auto option = REX_LOAD_U32(ctx.r3.u32 + D3_LAYOUT(selector_option_id));
-  if (option == kRenderOption || option == kWindowOption) {
-    ctx.r3.u64 = option == kRenderOption ? 3 : 2;
-    return;
-  }
-  D3_ORIGINAL(selector_count)(ctx, base);
+  const auto option = SelectorOption(base, ctx.r3.u32);
+  if (!option)
+    return D3_ORIGINAL(selector_count)(ctx, base);
+  ctx.r3.u64 = option == kRenderOption ? 3 : 2;
 }
 
 D3_HOOK(selector_init) {
-  if (!Active(base)) {
-    D3_ORIGINAL(selector_init)(ctx, base);
-    return;
-  }
-  const auto option = REX_LOAD_U32(ctx.r3.u32 + D3_LAYOUT(selector_option_id));
-  if (option != kRenderOption && option != kWindowOption) {
-    D3_ORIGINAL(selector_init)(ctx, base);
-    return;
-  }
-  const auto saved = ctx;
-  ctx.r3 = saved.r4; // Resolved native selector control.
-  ctx.r4.u64 = (option == kRenderOption ? settings().selected
-                  : d3::features::SelectedWindowMode()) - 1;
-  ctx.r5.u64 = 0; // Initialize without firing the change callback.
-  D3_CALL(selector_set_index)(ctx, base);
-  ctx = saved;
+  const auto option = SelectorOption(base, ctx.r3.u32);
+  if (!option)
+    return D3_ORIGINAL(selector_init)(ctx, base);
+  SetSelectorIndex(ctx, base, ctx.r4.u32, SelectedIndex(option), 0);
 }
+#endif
 
+// Preserve the game's row setup and highlighting before replacing its text.
+// The unused second argument still occupies the guest's r4 slot.
+#ifdef SOULS_REXGLUE_016
+REX_DETOUR(D3_selector_row_label, void,
+           (PPCContext &ctx, u32 model, u32 arg, u32 row, u32 index)) {
+  auto *base = rex::ppc::GetBoundThread().base;
+  const auto option = SelectorOption(base, model);
+  original(ctx, model, arg, row, index);
+#else
 D3_HOOK(selector_row_label) {
-  if (!Active(base)) {
-    D3_ORIGINAL(selector_row_label)(ctx, base);
-    return;
-  }
-  const auto option = REX_LOAD_U32(ctx.r3.u32 + D3_LAYOUT(selector_option_id));
-  const bool render = option == kRenderOption;
-  const bool window = option == kWindowOption;
+  const auto option = SelectorOption(base, ctx.r3.u32);
   const auto row = ctx.r5.u32;
   const auto index = ctx.r6.u32;
-  // Preserve the game's selection highlighting and normal row setup.
   D3_ORIGINAL(selector_row_label)(ctx, base);
-  if ((!render && !window) || index >= (render ? 3u : 2u))
+#endif
+  const bool render = option == kRenderOption;
+  if (!option || index >= (render ? 3u : 2u) || !SelectorPathValid(base))
     return;
-  if (!SelectorPathValid(base))
-    return;
+#ifdef SOULS_REXGLUE_016
+  rex::ppc::StackFrame stack(ctx, base);
+  const auto node = stack.Push<std::array<u8, 32>>().GetGuestAddress();
+#else
   const auto saved = ctx;
   const auto frame = ctx.r1.u32 - 256;
   REX_STORE_U32(frame, ctx.r1.u32);
   ctx.r1.u64 = frame;
-  ctx.r3.u64 = frame + 80;
-  ctx.r4.u64 = row;
-  ctx.r5.u64 = D3_ADDRESS(selector_text); // "SelectorTemplateText".
-  D3_CALL(find_child_node)(ctx, base);
-  ctx.r3.u64 = frame + 80;
-  D3_CALL(resolve_label)(ctx, base);
-  const auto label = ctx.r3.u32;
+  const auto node = frame + 80;
+#endif
+  FindChild(ctx, base, node, row, D3_ADDRESS(selector_text));
+  const auto label = ResolveLabel(ctx, base, node);
   const auto setter = REX_LOAD_U32(REX_LOAD_U32(label) + D3_LAYOUT(label_setter_vtable_slot));
   const std::string text = render ? std::to_string(index + 1) + "x"
       : std::string(d3::features::WindowModeLabel(index + 1));
+#ifdef SOULS_REXGLUE_016
+  const auto string = stack.PushString(text).GetGuestAddress();
+  rex::ppc::Call<void>(ctx, base, *rex::ppc::ResolveFunction(setter), label, string, 0u);
+#else
   for (uint32_t i = 0; i <= text.size(); ++i)
     REX_STORE_U8(frame + 112 + i, i == text.size() ? 0 : text[i]);
   ctx.r3.u64 = label;
   ctx.r4.u64 = frame + 112;
   ctx.r5.u64 = 0;
-#ifdef SOULS_NATIVE_VARIANTS
-  // Resolve through the loaded image without importing either variant's bounds.
-  rex::ppc::ResolveFunction(setter)(ctx, base);
-#else
   REX_CALL_INDIRECT_FUNC(setter);
-#endif
   ctx = saved;
+#endif
 }
 
-D3_HOOK(selector_changed) {
-  if (!Active(base)) {
-    D3_ORIGINAL(selector_changed)(ctx, base);
-    return;
-  }
+static bool ChangeCustomSelector(PPCContext &ctx, uint8_t *base, uint32_t selector) {
+  if (!Active(base))
+    return false;
   const auto descriptor = CurrentDescriptor(base);
   const auto option = descriptor ? REX_LOAD_U32(descriptor + D3_LAYOUT(descriptor_action_id)) : 0;
-  if (option != kRenderOption && option != kWindowOption) {
-    D3_ORIGINAL(selector_changed)(ctx, base);
-    return;
-  }
-  const auto saved = ctx;
-  D3_CALL(selector_control)(ctx, base);
-  const auto control = ctx.r3.u32;
+  if (option != kRenderOption && option != kWindowOption)
+    return false;
+  const auto control = SelectorControl(ctx, base, selector);
   const auto index = REX_LOAD_U32(control + D3_LAYOUT(selector_selected_index));
   if (option == kRenderOption && index < 3)
     settings().select(static_cast<int>(index) + 1);
   else if (option == kWindowOption && index < 2)
     window_save_failed = !d3::features::SelectWindowMode(static_cast<int>(index) + 1);
   // Restore the last saved value if saving failed, without another callback.
-  ctx.r3.u64 = control;
-  ctx.r4.u64 = (option == kRenderOption ? settings().selected
-                  : d3::features::SelectedWindowMode()) - 1;
-  ctx.r5.u64 = 0;
-  D3_CALL(selector_set_index)(ctx, base);
-  const auto owner = REX_LOAD_U32(D3_ADDRESS(options_owner));
+  SetSelectorIndex(ctx, base, control, SelectedIndex(option), 0);
+  const auto owner = ReadOptionsOwner(base);
   if (owner)
-    REX_STORE_U32(owner + D3_LAYOUT(options_dirty_flag), 1); // Mark the options model dirty.
-  ctx = saved;
+    REX_STORE_U32(owner + D3_LAYOUT(options_dirty_flag), 1);
+  return true;
 }
 
-D3_HOOK(localized_text) {
-  if (!Active(base)) {
-    D3_ORIGINAL(localized_text)(ctx, base);
-    return;
-  }
-  const auto name = ReadText(base, ctx.r4.u32, 64);
-  const auto destination = ctx.r3.u32;
+#ifdef SOULS_REXGLUE_016
+static void SelectorChanged(u32 selector) {
+  const auto thread = rex::ppc::GetBoundThread();
+  if (!ChangeCustomSelector(*thread.ctx, thread.base, selector))
+    OriginalChanged(selector);
+}
+REX_HOOK(D3_selector_changed, SelectorChanged);
+#else
+D3_HOOK(selector_changed) {
+  if (!ChangeCustomSelector(ctx, base, ctx.r3.u32))
+    D3_ORIGINAL(selector_changed)(ctx, base);
+}
+#endif
+
+// The caller owns the guest string. The lookup returns its destination
+// address, including when we supply the text without calling the game.
+static uint32_t Localize(PPCContext &ctx, uint8_t *base, uint32_t destination, uint32_t key) {
+  if (!Active(base))
+    return OriginalText(ctx, base, destination, key);
+  const auto name = ReadText(base, key, 64);
   if (name == kWindowKey || name == kWindowTooltipKey) {
-    const auto saved = ctx;
     const std::string text = name == kWindowKey ? "Window mode"
         : std::string(window_save_failed ? "Could not save setting. " : "") +
           "Choose Windowed or Borderless fullscreen. Applies immediately. "
           "F11 toggles the current mode without changing the saved preference.";
     ConstructText(ctx, base, destination, text, false);
-    ctx = saved;
-    ctx.r3.u64 = destination;
-    return;
+    return destination;
   }
   if (name == kRenderKey || name == kTooltipKey) {
-    const auto saved = ctx;
-    ConstructText(
-        ctx, base, destination,
-        name == kRenderKey ? settings().title() : settings().tooltip(), false);
-    ctx = saved;
-    ctx.r3.u64 = destination;
-    return;
+    ConstructText(ctx, base, destination,
+                  name == kRenderKey ? settings().title() : settings().tooltip(), false);
+    return destination;
   }
-  D3_ORIGINAL(localized_text)(ctx, base);
-  if (name != kAutosaveKey)
-    return;
-  const auto saved = ctx;
-  ctx.r3.u64 = destination;
-  D3_CALL(string_c_str)(ctx, base);
-  const auto localized = ReadText(base, ctx.r3.u32, 16384);
-  const auto replacement = d3::features::PcAutosaveText(localized);
-  if (replacement != localized) {
-    ConstructText(ctx, base, destination, replacement, true);
-    REXLOG_INFO("PC settings: autosave notice uses PC wording");
+  const auto result = OriginalText(ctx, base, destination, key);
+  if (name == kAutosaveKey) {
+    const auto localized = ReadText(base, StringData(ctx, base, destination), 16384);
+    const auto replacement = d3::features::PcAutosaveText(localized);
+    if (replacement != localized) {
+      ConstructText(ctx, base, destination, replacement, true);
+      REXLOG_INFO("PC settings: autosave notice uses PC wording");
+    }
   }
-  ctx = saved;
+  return result;
 }
+
+#ifdef SOULS_REXGLUE_016
+static u32 LocalizedText(u32 destination, u32 key) {
+  const auto thread = rex::ppc::GetBoundThread();
+  return Localize(*thread.ctx, thread.base, destination, key);
+}
+REX_HOOK(D3_localized_text, LocalizedText);
+#else
+D3_HOOK(localized_text) {
+  ctx.r3.u64 = Localize(ctx, base, ctx.r3.u32, ctx.r4.u32);
+}
+#endif
 
 // Button glyphs. UI textures are referenced by handle {type, id}; the
 // PlayStation versions in the CPKs are separate resources, so each Xbox slot is
@@ -642,6 +699,10 @@ void ShowGlyphs(uint8_t *base, bool playstation) {
 // Calls the guest name lookup with a name written to the guest stack.
 uint32_t LookupIdByName(PPCContext &ctx, uint8_t *base, uint32_t type,
                         std::string_view name) {
+#ifdef SOULS_REXGLUE_016
+  rex::ppc::StackFrame stack(ctx, base);
+  return LookupName(ctx, base, type, stack.PushString(name).GetGuestAddress());
+#else
   const auto saved = ctx;
   const auto frame = ctx.r1.u32 - 256;
   REX_STORE_U32(frame, ctx.r1.u32);
@@ -654,19 +715,15 @@ uint32_t LookupIdByName(PPCContext &ctx, uint8_t *base, uint32_t type,
   const auto id = ctx.r3.u32;
   ctx = saved;
   return id;
+#endif
 }
-} // namespace
 
-// r3 resource type, r4 NUL-terminated name; returns the resource id in r3.
-D3_HOOK(resource_lookup_name) {
-  const auto type = ctx.r3.u32;
-  const auto name_address = ctx.r4.u32;
-  D3_ORIGINAL(resource_lookup_name)(ctx, base);
+void LearnGlyphIds(PPCContext &ctx, uint8_t *base, uint32_t type,
+                   uint32_t name_address, uint32_t font_id) {
   if (type != kGlyphTextureType || ConfiguredGlyphStyle() == GlyphStyle::kXbox ||
       glyph_learned.load(std::memory_order_acquire) || !Active(base) ||
       ReadText(base, name_address, 40) != kGlyphTrigger)
     return;
-  const auto font_id = ctx.r3.u32;
   bool font_ok = false;
   for (auto &texture : glyph_textures) {
     texture.xbox_id = texture.xbox_name == kGlyphTrigger
@@ -689,59 +746,93 @@ D3_HOOK(resource_lookup_name) {
   glyph_learned.store(font_ok, std::memory_order_release);
 }
 
-// r3 points at {type, id}; returns the resource slot {handle, data, flags}.
-// Called constantly from several threads, so the common case is one atomic load.
-D3_HOOK(resource_lookup_pair) {
-  if (glyph_learned.load(std::memory_order_acquire) &&
-      !glyph_shared.exchange(true)) {
-    const auto saved = ctx;
-    const auto frame = ctx.r1.u32 - 256;
-    REX_STORE_U32(frame, ctx.r1.u32);
-    ctx.r1.u64 = frame;
-    const std::lock_guard lock(glyph_mutex);
-    for (auto &texture : glyph_textures) {
-      if (!texture.xbox_id)
-        continue;
-      uint32_t slot[2];
-      const uint32_t ids[2] = {texture.xbox_id, texture.playstation_id};
-      for (int i = 0; i < 2; ++i) {
-        REX_STORE_U32(frame + 80, kGlyphTextureType);
-        REX_STORE_U32(frame + 84, ids[i]);
-        ctx.r3.u64 = frame + 80;
-        D3_ORIGINAL(resource_lookup_pair)(ctx, base);
-        slot[i] = ctx.r3.u32;
-      }
-      if (slot[0] && slot[1]) {
-        texture.slot = slot[0];
-        texture.xbox_data = REX_LOAD_U32(slot[0] + 4);
-        texture.playstation_data = REX_LOAD_U32(slot[1] + 4);
-      } else {
-        REXLOG_WARN("PC button glyphs: no slot for {}; keeping Xbox art",
-                    texture.xbox_name);
-      }
-    }
-    ctx = saved;
+void BindGlyphSlots(PPCContext &ctx, uint8_t *base) {
 #ifdef SOULS_REXGLUE_016
-    // Defer automatic pad detection until the title is rendering.
-    const bool playstation = ConfiguredGlyphStyle() == GlyphStyle::kPlayStation;
+  rex::ppc::StackFrame stack(ctx, base);
+  const auto pair = stack.Push<std::array<rex::be_u32, 2>>().GetGuestAddress();
 #else
-    // auto starts on the pad player 1 already used, else on Xbox prompts.
-    const bool playstation =
-        ConfiguredGlyphStyle() == GlyphStyle::kPlayStation ||
-        PlayerOneUsesPlayStationPad().value_or(false);
+  const auto saved = ctx;
+  const auto frame = ctx.r1.u32 - 256;
+  REX_STORE_U32(frame, ctx.r1.u32);
+  ctx.r1.u64 = frame;
+  const auto pair = frame + 80;
 #endif
-    ShowGlyphs(base, playstation);
-    glyph_base.store(base, std::memory_order_release);
-  }
-  D3_ORIGINAL(resource_lookup_pair)(ctx, base);
+  const std::lock_guard lock(glyph_mutex);
+  for (auto &texture : glyph_textures) {
+    if (!texture.xbox_id)
+      continue;
+    uint32_t slot[2];
+    const uint32_t ids[2] = {texture.xbox_id, texture.playstation_id};
+    for (int i = 0; i < 2; ++i) {
+      REX_STORE_U32(pair, kGlyphTextureType);
+      REX_STORE_U32(pair + 4, ids[i]);
 #ifdef SOULS_REXGLUE_016
-  // Pad reads can hold the SDK input mutex while SDL waits for the UI thread.
-  // Sample on a guest worker, never on the UI thread or under glyph_mutex.
+      slot[i] = LookupPair(ctx, base, pair);
+#else
+      ctx.r3.u64 = pair;
+      D3_ORIGINAL(resource_lookup_pair)(ctx, base);
+      slot[i] = ctx.r3.u32;
+#endif
+    }
+    if (slot[0] && slot[1]) {
+      texture.slot = slot[0];
+      texture.xbox_data = REX_LOAD_U32(slot[0] + 4);
+      texture.playstation_data = REX_LOAD_U32(slot[1] + 4);
+    } else {
+      REXLOG_WARN("PC button glyphs: no slot for {}; keeping Xbox art",
+                  texture.xbox_name);
+    }
+  }
+#ifdef SOULS_REXGLUE_016
+  // Defer automatic pad detection until the title is rendering.
+  const bool playstation = ConfiguredGlyphStyle() == GlyphStyle::kPlayStation;
+#else
+  ctx = saved;
+  const bool playstation =
+      ConfiguredGlyphStyle() == GlyphStyle::kPlayStation ||
+      PlayerOneUsesPlayStationPad().value_or(false);
+#endif
+  ShowGlyphs(base, playstation);
+  glyph_base.store(base, std::memory_order_release);
+}
+} // namespace
+
+#ifdef SOULS_REXGLUE_016
+// Preserve the full original result, including sign-extended error values.
+// Auxiliary lookups use __imp__ imports so they never re-enter the detour.
+REX_DETOUR(D3_resource_lookup_name, u64, (PPCContext &ctx, u32 type, u32 name)) {
+  const auto result = original(ctx, type, name);
+  if (type == kGlyphTextureType)
+    LearnGlyphIds(ctx, rex::ppc::GetBoundThread().base, type, name, static_cast<u32>(result));
+  return result;
+}
+
+// Use the context form to avoid a thread-local detour lookup on every call.
+// Only the first caller after learning the IDs needs a guest stack frame.
+REX_DETOUR(D3_resource_lookup_pair, u32, (PPCContext &ctx, u32 pair)) {
+  if (glyph_learned.load(std::memory_order_acquire) && !glyph_shared.exchange(true))
+    BindGlyphSlots(ctx, rex::ppc::GetBoundThread().base);
+  const auto slot = original(ctx, pair);
+  // Sample on a guest worker outside glyph_mutex.
   if (glyph_update_requested.load(std::memory_order_relaxed) &&
       glyph_update_requested.exchange(false))
     d3::features::UpdateButtonGlyphs();
-#endif
+  return slot;
 }
+#else
+D3_HOOK(resource_lookup_name) {
+  const auto type = ctx.r3.u32;
+  const auto name_address = ctx.r4.u32;
+  D3_ORIGINAL(resource_lookup_name)(ctx, base);
+  LearnGlyphIds(ctx, base, type, name_address, ctx.r3.u32);
+}
+
+D3_HOOK(resource_lookup_pair) {
+  if (glyph_learned.load(std::memory_order_acquire) && !glyph_shared.exchange(true))
+    BindGlyphSlots(ctx, base);
+  D3_ORIGINAL(resource_lookup_pair)(ctx, base);
+}
+#endif
 
 namespace d3::features {
 #ifdef SOULS_REXGLUE_016

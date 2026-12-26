@@ -109,16 +109,18 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
     def test_hooks_stay_private_even_when_only_one_side_is_hooked(self):
         for variant, profile, address in [("base", "base", "823B0004"), ("update", "update-usa", "823B1004")]:
             file = self.root / variant / self.shard
-            file.write_text(file.read_text().replace("ctx.r1.s64 - 2", "ctx.r1.s64 + 2"))
+            file.write_text(file.read_text().replace(f"sub_{address}", "D3_test")
+                            .replace("ctx.r1.s64 - 2", "ctx.r1.s64 + 2"))
             functions = {"test": {"address": address, "hook": variant == "update"}}
             (self.root / f"{profile}.json").write_text(json.dumps({"functions": functions}))
         shared_guest.split(self.root, self.out, profiles=self.root)
+        self.assertIn("return D3_test(ctx, base);", (self.out / "common" / self.shard).read_text())
         for variant, address in [("base", "823B0004"), ("update", "823B1004")]:
-            self.assertIn(f"DEFINE_REX_FUNC(sub_{address})", (self.out / variant / self.shard).read_text())
+            self.assertIn("DEFINE_REX_FUNC(D3_test)", (self.out / variant / self.shard).read_text())
             script = (self.out / variant / "aliases.ld").read_text()
-            self.assertIn(f"bridge_sub_823B0004_sub_823B1004 = sub_{address};", script)
+            self.assertNotIn("D3_test =", script)
             self.assertNotIn(f"sub_{address} = shared_", script)
-        (self.root / "base.json").write_text('{"functions":{"test":{"address":"823BDEAD","hook":true}}}')
+        (self.root / "base.json").write_text('{"functions":{"missing":{"address":"823BDEAD","hook":true}}}')
         with self.assertRaisesRegex(ValueError, "missing PC hook"):
             shared_guest.split(self.root, self.out, profiles=self.root)
 

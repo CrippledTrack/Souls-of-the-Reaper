@@ -140,6 +140,23 @@ test('Choosing a title update package selects the update build', () => {
   assert.equal(doc.getElementById('optUpdate').checked, true);
 });
 
+test('Linux can combine both releases in one PC or Basic executable', async () => {
+  for (const extras of [true, false]) {
+    const { doc, click, calls } = tauriPage({ caps: { platform: 'linux' }, builds: [],
+      responses: { start_build: async () => [] } });
+    assert.equal(doc.getElementById('bothRow').hidden, true);
+    tick1(doc, doc.getElementById('optUpdate'), true);
+    assert.equal(doc.getElementById('bothRow').hidden, false);
+    tick1(doc, doc.getElementById('optBoth'), true);
+    tick1(doc, doc.getElementById('optExtras'), extras);
+    assert.match(doc.getElementById('buildSummary').textContent, /Base and Update together/);
+    click(doc.getElementById('startBuild'));
+    await tick(); await tick();
+    const variants = calls.find(c => c.command === 'start_build').args.request.variants;
+    assert.deepEqual(Array.from(variants), extras ? ['base', 'update'] : ['base-plain', 'update-plain']);
+  }
+});
+
 test('Build requests carry the matching variant: only the update when it is ticked', async () => {
   const { doc, click, calls } = tauriPage({ builds: [], responses: { start_build: async () => [] } });
   tick1(doc, doc.getElementById('optUpdate'), true);

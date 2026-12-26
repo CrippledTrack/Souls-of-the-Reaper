@@ -143,11 +143,18 @@ pub struct SourceTree<'a> {
 /// Only search the isolated 0.16.0 output directories.
 fn discover_tree(builds: &mut Vec<Build>, platform: Platform, root: &Path, label: &str, development: bool) {
     for (update, suffix) in [(false, ""), (true, "-update")] {
-        let dir = root.join("port/out/build")
-            .join(format!("{}-basic{suffix}-016", platform.build_prefix()));
-        for (basic, folder) in [(false, dir.join("normal")), (true, dir)] {
-            let exe = folder.join(platform.executable());
-            if exe.is_file() {
+        let out = root.join("port/out/build");
+        let prefix = platform.build_prefix();
+        let separate = out.join(format!("{prefix}-basic{suffix}-016"));
+        let native = out.join(format!("{prefix}-native-shared-016"));
+        for (basic, folder) in [(false, "normal"), (true, "")] {
+            // Keep one menu entry per title and mode. A later single-title
+            // rebuild should supersede an older combined executable and vice versa.
+            let newest = [&separate, &native].into_iter()
+                .map(|dir| dir.join(folder).join(platform.executable()))
+                .filter(|exe| exe.is_file())
+                .max_by_key(|exe| exe.metadata().and_then(|m| m.modified()).ok());
+            if let Some(exe) = newest {
                 push_builds(builds, update, basic, &exe, None, label, development);
             }
         }
@@ -325,6 +332,31 @@ mod tests {
             ["base", "extras", "base-plain", "update", "update-extras"]);
         assert!(builds[2].executable.ends_with("linux-basic-016/diablo3"));
         assert!(builds[1].glyphs);
+    }
+
+    #[test]
+    fn native_hosts_offer_both_titles_without_duplicate_modes() {
+        let root = scratch("native016");
+        let out = root.join("port/out/build");
+        let native = out.join("linux-native-shared-016");
+        fs::create_dir_all(native.join("normal")).unwrap();
+        fs::write(native.join("diablo3"), "").unwrap();
+        fs::write(native.join("normal/diablo3"), "").unwrap();
+        fs::write(root.join("port/CMakeLists.txt"), "").unwrap();
+        let discover = || discover_builds(Platform::Linux, &root, &[root.clone()], &[]);
+        let builds = discover();
+        assert_eq!(builds.len(), 6);
+        assert!(builds.iter().all(|b| b.executable.starts_with(&native)));
+        let single = out.join("linux-basic-update-016/normal/diablo3");
+        fs::create_dir_all(single.parent().unwrap()).unwrap();
+        fs::write(&single, "").unwrap();
+        fs::File::open(native.join("normal/diablo3")).unwrap()
+            .set_modified(std::time::UNIX_EPOCH).unwrap();
+        let builds = discover();
+        assert_eq!(builds.len(), 6);
+        for build in builds {
+            assert_eq!(build.executable == single, build.update && !build.basic);
+        }
     }
 
     #[test]

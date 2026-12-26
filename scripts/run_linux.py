@@ -164,8 +164,6 @@ def main():
     parser.add_argument("--import-ps3-save", type=pathlib.Path,
                         help="Import a PS3 save once into a separate update state, then reuse it")
     args, extra = parser.parse_known_args()
-    if args.native_variants and not (args.basic or args.shared_guest):
-        parser.error("--native-variants requires --basic or --shared-guest")
     if args.shared_guest or args.native_variants:
         args.rexglue_016 = True
     if args.basic or args.rexglue_016:

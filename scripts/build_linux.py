@@ -58,7 +58,8 @@ def main():
     parser.add_argument("--profile", choices=sorted(build_profiles.PROFILES), default="normal",
                         help="Build profile (scripts/build_profiles.py); a non-normal profile builds into its "
                              "own suffixed build folder")
-    parser.add_argument("--sdk-source", type=pathlib.Path, help="SDK checkout (default: the profile's, under tools/)")
+    parser.add_argument("--sdk-source", type=pathlib.Path,
+                        help="SDK checkout (stock 0.16 uses third_party/rexglue-sdk, patched builds use tools/)")
     parser.add_argument("--sdk-prefix", type=pathlib.Path, help="SDK install (default: the profile's, under tools/)")
     parser.add_argument("--game-dir", type=pathlib.Path, default=ROOT / "game")
     parser.add_argument("--title-update", choices=["usa"], help="Build the verified USA update executable separately")

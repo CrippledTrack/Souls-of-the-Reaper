@@ -113,8 +113,7 @@ def check_registration(folder, native=False):
 
 def hook_symbols(profile):
     functions = json.loads(profile.read_text())['functions']
-    return {b'sub_' + entry['address'].upper().encode('ascii')
-            for entry in functions.values() if entry['hook']}
+    return {b'D3_' + name.encode('ascii') for name, entry in functions.items() if entry['hook']}
 
 
 def split(root, out, workers=1, profiles=None, native=False):
@@ -154,7 +153,7 @@ def split(root, out, workers=1, profiles=None, native=False):
         missing = (left - base.keys()) | (right - update.keys())
         if missing:
             raise ValueError(f'missing PC hook targets: {sorted(missing)}')
-        pairs = {a: b for a, b in pairs.items() if a not in left and b not in right}
+        # parse_shard only pairs anonymous sub_ symbols, so named hooks stay private.
     if not pairs:
         raise ValueError('no shared functions found')
 

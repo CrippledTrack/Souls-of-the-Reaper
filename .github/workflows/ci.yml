@@ -36,7 +36,7 @@ jobs:
           sudo apt-get install -y clang
 
       - name: Test
-        run: python3 -m unittest discover -s tests -p test_linux_tools.py -v
+        run: python3 -m unittest discover -s tests -v
 
   launcher:
     name: Launcher (${{ matrix.os }})

@@ -65,6 +65,18 @@ class NativeVariantTests(unittest.TestCase):
         basic.write_native_manifest(self.game, self.game, force=True)
         self.assertFalse(any(p.exists() for p in stamps))
 
+    def test_single_and_native_manifests_use_identical_symbols(self):
+        basic.write_native_manifest(self.game, self.game)
+        for variant in ("base", "update"):
+            relative = f"generated/profiles/{variant}.toml"
+            profile = self.project / relative
+            expected = profile.read_bytes()
+            profile.unlink()
+            folder = self.game if variant == "base" else self.game / "update"
+            basic.write_manifest(self.game, folder / "Default.xex", variant == "update")
+            self.assertEqual(expected, profile.read_bytes())
+            self.assertIn(relative, (self.project / f"{variant}_manifest.toml").read_text())
+
     def test_wrong_executable_and_inconsistent_names(self):
         xex = self.game / "update/Default.xex"
         xex.write_bytes(b"unknown")
@@ -107,6 +119,11 @@ class NativeVariantTests(unittest.TestCase):
                 self.assertIn("-DSOULS_NATIVE_VARIANTS=ON", configure.args)
                 self.assertIn("-DSOULS_SHARE_NATIVE=" + ("ON" if shared else "OFF"), configure.args)
                 self.assertIn(basic.native_build_dir(shared), compile_.args)
+            run.reset_mock()
+            build_client.main(["--native-variants", "--game-dir", str(self.game)])
+            configure, compile_ = run.call_args_list
+            self.assertIn("-DSOULS_SHARE_NATIVE=OFF", configure.args)
+            self.assertIn("diablo3_pc", compile_.args)
 
     def test_combined_host_has_its_own_build_and_launch_path(self):
         args = argparse.Namespace(basic=True, rexglue_016=True, shared_guest=True, native_variants=True,

@@ -347,7 +347,7 @@ def basic_variants(args):
 
 
 def build_sdk(args):
-    """Clone, patch, build and install the pinned SDK of the profile."""
+    """Prepare, build and install the selected SDK."""
     sdk = argparse.Namespace(sdk_source=args.sdk_source, sdk_prefix=args.sdk_prefix, jobs=args.jobs,
                              profile=profile_of(args).id, rexglue_016=getattr(args, "rexglue_016", False))
     if WINDOWS:
@@ -604,7 +604,8 @@ def main(argv=None):
     parser.add_argument("--profile", choices=sorted(build_profiles.PROFILES), default="normal",
                         help="Build profile (scripts/build_profiles.py); a non-normal profile builds into its "
                              "own suffixed build folders beside the normal ones")
-    parser.add_argument("--sdk-source", type=pathlib.Path, help="SDK checkout (default: the profile's, under tools/)")
+    parser.add_argument("--sdk-source", type=pathlib.Path,
+                        help="SDK checkout (stock 0.16 uses third_party/rexglue-sdk, patched builds use tools/)")
     parser.add_argument("--sdk-prefix", type=pathlib.Path, help="SDK install (default: the profile's, under tools/)")
     parser.add_argument("--patcher", type=pathlib.Path, help="Existing d3-patch executable")
     parser.add_argument("--cmake", default="cmake")
@@ -628,8 +629,6 @@ def main(argv=None):
     parser.add_argument("--shared-guest", action="store_true",
                         help="Share generated functions across Base and Update on 0.16 (defaults to both)")
     args = parser.parse_args(argv)
-    if args.native_variants and not (args.basic or args.shared_guest):
-        parser.error("--native-variants requires --basic or --shared-guest")
     if args.shared_guest or args.native_variants:
         if args.data_only:
             parser.error("A paired build requires a compile step")
