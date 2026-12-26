@@ -1,21 +1,10 @@
 # Building the launcher
 
-## Native Iced launcher
-
-For local development, run the [native Rust launcher](../launcher/iced/README.md)
-from the repository root.
-
-```sh
-cargo run --locked --manifest-path launcher/iced/Cargo.toml
-```
-
-Both launchers use ReXGlue 0.15.0 and share settings. Linux supports game
-compilation and launch. Windows and macOS game builds are pending.
-
 ## Tauri release launcher
 
-The existing release pipeline builds [the Tauri app](../launcher/tauri/README.md).
-The following instructions apply to that app.
+The [Tauri app](../launcher/tauri/README.md) targets ReXGlue 0.16.0.
+Linux supports game compilation and launch. Windows and macOS game builds
+through the launcher are pending. The Iced prototype is deferred.
 
 ### Requirements
 
@@ -53,9 +42,9 @@ right-click > Open).
 
 ### Where to run it
 
-- **Linux checkout** — run the launcher inside the checkout. The Build panel uses [build_client.py](../scripts/build_client.py) with `--rexglue-015`. Install Python, Git, CMake 3.25+, Ninja and Clang as described in [Building the game](building-the-game.md).
+- **Linux checkout** — run the launcher inside the checkout. The Build panel uses [build_client.py](../scripts/build_client.py) with `--rexglue-016`. Install Python, Git, CMake 3.25+, Ninja and Clang as described in [Building the game](building-the-game.md).
 - **Standalone Linux** — see [Without a checkout](../launcher/tauri/README.md#without-a-checkout) for source selection. Set `SOTR_REPO` when building if `origin` is not the canonical repository.
-- **Packaged game** — keep the generated `rexglue-0.15.0` file and runtime libraries beside the game executable and launcher.
+- **Packaged game** — keep the generated `rexglue-0.16.0` file and runtime libraries beside the game executable and launcher.
 
 How the page and host are laid out, and how launcher text is translated, is
 described in the launcher README: [Page layout](../launcher/tauri/README.md#page-layout)

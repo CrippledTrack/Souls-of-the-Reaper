@@ -7,7 +7,7 @@ export default {
   "menu.display": "Affichage",
   "menu.frameRate": "Fréquence d’Images",
   "menu.gameVersion": "Version du Jeu",
-  "menu.gameVersion.tip": "Choisissez une version ReXGlue 0.15.0. La mise à jour se trouve dans le dossier du jeu.",
+  "menu.gameVersion.tip": "Choisissez une version ReXGlue 0.16.0. La mise à jour se trouve dans le dossier du jeu.",
   "menu.inGame.tip": "« En jeu » garde le choix enregistré dans Options > Vidéo.",
   "menu.internalResolution": "Résolution Interne",
   "menu.internalResolution.tip": "Rend à une résolution réelle plus élevée : plus net, plus coûteux en GPU.",

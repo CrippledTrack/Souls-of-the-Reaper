@@ -21,7 +21,7 @@ def run(*args):
 
 
 def build_sdk(args, cmake):
-    if getattr(args, "rexglue_015", False):
+    if getattr(args, "rexglue_016", False):
         return rexglue_basic.build_sdk(args, cmake, run)
     sdk = args.sdk_source
     lock = checkout_pinned_sdk(sdk, run)
@@ -70,16 +70,16 @@ def main():
     parser.add_argument("--basic", action="store_true",
                         help="Basic build: the game without the optional PC features or the Shadow renderer "
                              "(implies --no-extra-features)")
-    parser.add_argument("--rexglue-015", action="store_true",
-                        help="Use stock RexGlue 0.15.0 without Shadow (SDK-managed codegen)")
+    parser.add_argument("--rexglue-016", action="store_true",
+                        help="Use stock RexGlue 0.16.0 without Shadow (SDK-managed codegen)")
     parser.add_argument("--codegen-only", action="store_true", help="Only generate the stock SDK guest sources")
-    parser.add_argument("--regenerate", action="store_true", help="Force RexGlue 0.15.0 codegen")
+    parser.add_argument("--regenerate", action="store_true", help="Force RexGlue 0.16.0 codegen")
     parser.add_argument("--skip-codegen", action="store_true", help="Reuse previously generated Linux sources")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--cmake", default="cmake")
     args = parser.parse_args()
-    if args.codegen_only and not args.rexglue_015:
-        parser.error("--codegen-only requires --rexglue-015")
+    if args.codegen_only and not args.rexglue_016:
+        parser.error("--codegen-only requires --rexglue-016")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.title_update and args.probe:
@@ -89,9 +89,9 @@ def main():
     profile = build_profiles.get(args.profile)
     if args.probe and profile.id != "normal":
         parser.error("--profile cannot be combined with --probe")
-    if args.rexglue_015:
+    if args.rexglue_016:
         if args.probe or args.skip_codegen or profile.id != "normal":
-            parser.error("--rexglue-015 requires a game build, normal profile and SDK-managed codegen")
+            parser.error("--rexglue-016 requires a game build, normal profile and SDK-managed codegen")
         source, prefix = rexglue_basic.SOURCE, rexglue_basic.PREFIX
     else:
         source, prefix = profile.sdk_paths("linux")
@@ -113,7 +113,7 @@ def main():
             expected = USA_UPDATE_SHA256 if args.title_update else DISC_SHA256
             if not xex.is_file() or hashlib.sha256(xex.read_bytes()).hexdigest() != expected:
                 raise ValueError(f"Default.xex missing or SHA-256 mismatch for {args.title_update or 'base-disc'} build")
-            if args.rexglue_015:
+            if args.rexglue_016:
                 update = bool(args.title_update)
                 rexglue_basic.write_manifest(args.game_dir, xex, update, args.regenerate)
                 source, build = rexglue_basic.PROJECT, rexglue_basic.build_dir(update)
@@ -126,7 +126,7 @@ def main():
             f"-DSOULS_ENABLE_EXTRA_FEATURES={'ON' if args.extra_features else 'OFF'}",
             f"-DSOULS_TITLE_UPDATE={'ON' if args.title_update else 'OFF'}",
             f"-DSOULS_BASIC={'ON' if args.basic else 'OFF'}"]
-        if args.rexglue_015:
+        if args.rexglue_016:
             feature_options = [f"-DSOULS_ENABLE_EXTRA_FEATURES={'ON' if args.extra_features else 'OFF'}",
                                f"-DSOULS_TITLE_UPDATE={'ON' if args.title_update else 'OFF'}",
                                "-DREXGLUE_RECOMP_OPTIMIZATION=O1", "-DREXGLUE_RECOMP_DEBUG_INFO=none",
@@ -142,7 +142,7 @@ def main():
             "-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DCMAKE_CXX_COMPILER=clang++",
             "-DCMAKE_CXX_FLAGS=-march=x86-64-v2", f"-DCMAKE_PREFIX_PATH={args.sdk_prefix}",
             f"-DCMAKE_EXE_LINKER_FLAGS={linker}", *feature_options)
-        target = ["--target", "diablo3_pc" if args.extra_features else "diablo3"] if args.rexglue_015 else []
+        target = ["--target", "diablo3_pc" if args.extra_features else "diablo3"] if args.rexglue_016 else []
         if args.codegen_only:
             target = ["--target", "update_codegen" if args.title_update else "base_codegen"]
         run(cmake, "--build", build, *target, "--parallel", args.jobs)

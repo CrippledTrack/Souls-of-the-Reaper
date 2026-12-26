@@ -63,23 +63,33 @@ Useful flags: `-Backend vulkan` (default is Direct3D 12), `-VulkanPath fsi|host`
 
 ## Linux
 
-### Linux builds with RexGlue 0.15.0
+### Linux builds with RexGlue 0.16.0
 
-Select the [stock SDK](../port/basic/rexglue.lock.json) with `--rexglue-015`.
+Select the [stock SDK](../port/basic/rexglue.lock.json) with `--rexglue-016`.
 The launcher always supplies this flag. Its Build panel is currently Linux-only.
 The shared guest prototype selects this SDK automatically. Other command-line builds
 without the flag still use the patched SDK.
-The 0.15.0 hosts use Vulkan and skip Shadow, XenosRecomp, and the patched SDK's
+The 0.16.0 hosts use Vulkan and skip Shadow, XenosRecomp, and the patched SDK's
 profile and networking extensions.
+
+The first build compiles the pinned SDK in `port/out/sdk-016` and installs it
+in `tools/rex016-install`. If you supply `--sdk-prefix`, the SDK and game
+compiler must use matching C++ standard library versions.
+
+Default save directories now end in `-normal-016` or `-basic-016`. To continue
+an existing character, copy the corresponding 0.15 user directory to the new
+location before first launch, or select the existing directory with
+`--state-dir` or the launcher's user data setting. Keep Base and Update saves
+separate. The first launch rebuilds graphics pipelines.
 
 Build both versions from staged game files. On a first build add
 `--iso "/path/to/disc.iso" --title-update "/path/to/package"`. Use
 `--variants base` for the disc alone.
 
 ```sh
-python3 scripts/build_client.py --rexglue-015 --variants base,update
-python3 scripts/run_linux.py --rexglue-015
-python3 scripts/run_linux.py --rexglue-015 --extra-features
+python3 scripts/build_client.py --rexglue-016 --variants base,update
+python3 scripts/run_linux.py --rexglue-016
+python3 scripts/run_linux.py --rexglue-016 --extra-features
 ```
 
 Add `--title-update usa` to either run command for the update. Normal and Extras
@@ -91,11 +101,11 @@ art, pass `--pc.button_glyphs=xbox`, `playstation` or `auto` with Extras.
 
 For a baseline without the PC hooks, add `--basic` to the build command and
 run `python3 scripts/run_linux.py --basic`. The basic executables live in
-`port/out/build/linux-basic-015` and `port/out/build/linux-basic-update-015`.
+`port/out/build/linux-basic-016` and `port/out/build/linux-basic-update-016`.
 Each folder's `normal/` subdirectory contains the corresponding PC host.
 Both hosts reuse the generated guest objects. Basic has separate user data.
 
-#### Linux audio with RexGlue 0.15.0
+#### Linux audio with RexGlue 0.16.0
 
 Basic, Normal and Extras request 256 sample frames from SDL per callback
 (about 5.3 ms at 48 kHz). This matches the guest mixer period. The device
@@ -113,13 +123,11 @@ The underrun counter includes the silent interval before the first samples
 arrive. Watch for increases during playback. The SDK setting
 `--apu.max_queued_frames` controls the guest queue separately.
 
-#### Checking character creation on RexGlue 0.15.0
+#### Checking character creation on RexGlue 0.16.0
 
-The Basic and PC hosts wrap the SDL input driver in `port/basic/sdl_input.h`.
-During a pad read, RexGlue holds the input lock. The wrapper queues SDL event
-polling so the UI can take that lock when closing a system dialog. Recheck
-this workaround when upgrading the SDK. It assumes the only synchronous UI
-request during SDL pad polling is `SDL_PumpEvents`.
+Basic and PC hosts use the stock 0.16.0 SDL driver. It queues event polling
+without waiting on the UI while holding the input lock, so closing an XAM
+dialog no longer needs a project-specific driver wrapper.
 
 To test on Base and Update, use a disposable `--app.user_root` for each run.
 Create a hero, enter a name and press Enter. Open Switch Hero from the main
@@ -128,7 +136,7 @@ canceling the name dialog and dismissing any blank-name message.
 
 #### Native variant prototype for Linux Basic
 
-With Base and the USA update staged, use the stock 0.15.0 variant mechanism
+With Base and the USA update staged, use the stock 0.16.0 variant mechanism
 to build one executable. This path needs LLVM's `ld.lld` on PATH.
 
 ```sh
@@ -137,7 +145,7 @@ python3 scripts/run_linux.py --basic --native-variants
 python3 scripts/run_linux.py --basic --native-variants --title-update usa
 ```
 
-Both commands run `port/out/build/linux-native-015/diablo3`. The run script
+Both commands run `port/out/build/linux-native-016/diablo3`. The run script
 selects the game entry and update mount. RexGlue then checks the executable's
 section digest and logs the selected variant. Each release has a separate
 default user data directory. For a separately staged update folder, also pass
@@ -155,7 +163,7 @@ python3 scripts/run_linux.py --basic --native-variants --shared-guest
 python3 scripts/run_linux.py --basic --native-variants --shared-guest --title-update usa
 ```
 
-The combined executable lives at `port/out/build/linux-native-shared-015/diablo3`.
+The combined executable lives at `port/out/build/linux-native-shared-016/diablo3`.
 RexGlue generates both variants in one invocation. Matching runs alongside
 compilation of the image metadata. Named functions stay private to each
 release. When RexGlue attaches a title, the shared functions use that title's
@@ -174,20 +182,20 @@ python3 scripts/run_linux.py --native-variants --shared-guest --extra-features
 python3 scripts/run_linux.py --native-variants --shared-guest --extra-features --title-update usa
 ```
 
-The PC executable is `port/out/build/linux-native-shared-015/normal/diablo3`.
+The PC executable is `port/out/build/linux-native-shared-016/normal/diablo3`.
 To also link Basic in the same build, add
 `--variants base,update,base-plain,update-plain` to the build command.
 Both hosts reuse the same guest objects. The PC hooks compile once against
 RexGlue's named functions and addresses. Each release keeps its own code
 signatures and structure offsets. Normal leaves Extras disabled and forwards
 the hooks to the selected release's originals. The launcher and Shadow are
-outside this prototype. Apple Silicon testing so far covers Basic only.
+outside this prototype. Apple Silicon testing on 0.16.0 is pending.
 
 #### Apple Silicon Basic benchmark
 
-The same native variant prototype supports an ARM64 Mac with Xcode Command
-Line Tools, CMake 3.25 or newer, Ninja and Python 3.9 or newer. Extract the
-RexGlue 0.15.0 `mac-arm64` SDK and point `--sdk-prefix` at the folder
+The native variant prototype on an ARM64 Mac requires Xcode Command
+Line Tools, CMake 3.25 or newer, Ninja and Python 3.9 or newer. Build
+RexGlue 0.16.0 from source and point `--sdk-prefix` at the install folder
 containing `bin/rexglue`. Use the staged Base and USA update folders above.
 
 ```sh
@@ -196,7 +204,7 @@ python3 scripts/build_client.py --basic --native-variants --shared-guest \
 ```
 
 Apple Clang and the Apple linker use a Mach-O alias list for shared functions.
-The executable goes in `port/out/build/macos-arm64-native-shared-015/`.
+The executable goes in `port/out/build/macos-arm64-native-shared-016/`.
 For a clean benchmark, use a fresh source tree with no generated files or
 build outputs. Keep the game and SDK outside that tree and pass their paths
 with `--game-dir` and `--sdk-prefix`. The `--regenerate` flag alone reruns
@@ -221,7 +229,7 @@ use `python3 scripts/build_client.py --shared-guest --variants base,update,base-
 Each title's Basic and PC hosts reuse the same guest objects. The PC hooks
 remain version-specific so calls to the original implementations work.
 
-With at least two jobs, both stock 0.15.0 code generators run concurrently.
+With at least two jobs, both stock 0.16.0 code generators run concurrently.
 The matcher compares generated C++ after accounting for local labels, calls,
 return addresses and selected integer operands. It processes files in parallel
 and preserves their order so the generated tables stay consistent across job
@@ -234,7 +242,7 @@ calls before linking. Each title keeps its own linker aliases, operands and
 indirect call bounds. Unmatched functions compile in batches per title.
 
 The first build creates a separate object cache under
-`port/out/build/linux-shared-015/`. Keep that directory for incremental builds.
+`port/out/build/linux-shared-016/`. Keep that directory for incremental builds.
 Both executables contain the shared code, so the saving is in compilation work.
 The `base/` and `update/` directories contain Basic, with the PC executables
 in their respective `normal/` subdirectories. Shared builds use separate default
@@ -244,7 +252,7 @@ user data directories from standard builds. Shadow remains disabled. Omit
 #### Incremental Base and Update builds
 
 Run the same command again after edits. To build all four executables in one pass, use
-`python3 scripts/build_client.py --rexglue-015 --variants base,update,base-plain,update-plain`.
+`python3 scripts/build_client.py --rexglue-016 --variants base,update,base-plain,update-plain`.
 Leave out any variants you do not need. Extras is a runtime option of the Normal executable.
 
 The first build compiles the translated guest code once per title. Base and Update
@@ -254,7 +262,7 @@ guest objects. Even with `--regenerate`, the script requests code generation onl
 once per title in that invocation.
 
 Both titles use the same SDK and share host libraries under
-`port/out/build/linux-host-015/`. Editing `pc_startup.cpp` or
+`port/out/build/linux-host-016/`. Editing `pc_startup.cpp` or
 `pc_features_storage.cpp` recompiles the changed file once and relinks the requested
 Normal executables. Editing `main.cpp` compiles it once per requested host type
 because Basic omits the PC features. Keep the build directories and
@@ -274,7 +282,7 @@ Guest cache drives are temporary.
 
 Use `--cmake /path/to/cmake` if CMake is not on `PATH`. The CPU baseline is x86-64-v2.
 
-`python3 scripts/build_client.py --print-sdk-status` reports whether the SDK is `missing`, `stale` or `current`. After a build the SDK install folder holds `.sotr-sdk.json` (pinned commit and a hash of the patch folders for this host); when either changes, the SDK counts as `stale` and the next build rebuilds it. An SDK reused with `--sdk-prefix` is trusted as given. For the launcher SDK, use `python3 scripts/build_client.py --rexglue-015 --print-sdk-status` instead.
+`python3 scripts/build_client.py --print-sdk-status` reports whether the SDK is `missing`, `stale` or `current`. After a build the SDK install folder holds `.sotr-sdk.json` (pinned commit and a hash of the patch folders for this host); when either changes, the SDK counts as `stale` and the next build rebuilds it. An SDK reused with `--sdk-prefix` is trusted as given. For the launcher SDK, use `python3 scripts/build_client.py --rexglue-016 --print-sdk-status` instead.
 
 ### One command (from the disc image)
 

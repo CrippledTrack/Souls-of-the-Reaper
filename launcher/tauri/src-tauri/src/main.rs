@@ -72,7 +72,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let update = game::update_installed(&builds, &settings, &defaults);
     game::apply_default_build(&mut settings.ui_state, &builds, update);
 
-    let stable_015 = env!("SOTR_STABLE_015") == "1";
+    let stable_016 = env!("SOTR_STABLE_016") == "1";
     let development = fetched.as_ref().is_some_and(|f| f.development.is_some());
     let caps = Caps {
         platform: platform.name(),
@@ -84,9 +84,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         defaults: &defaults,
         can_build: platform == Platform::Linux && match &repo {
             Some(root) => root.join("scripts/build_client.py").is_file() && root.join("scripts/rexglue_basic.py").is_file(),
-            None => fetched.is_some() && (stable_015 || development),
+            None => fetched.is_some() && (stable_016 || development),
         },
-        can_build_stable: stable_015,
+        can_build_stable: stable_016,
         can_build_development: platform == Platform::Linux && development,
         update_installed: update,
         version: build_info::BuildInfo::current(),

@@ -1,4 +1,4 @@
-"""Split stock 0.15 guest output into one common object set and two private sets."""
+"""Split stock 0.16 guest output into one common object set and two private sets."""
 from collections import defaultdict, deque
 from contextlib import nullcontext
 from functools import partial

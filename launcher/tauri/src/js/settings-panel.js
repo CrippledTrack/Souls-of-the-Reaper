@@ -42,7 +42,7 @@ export function createSettingsPanel(ctx) {
       const value = /** @type {any} */ (settings[key] ?? '');
       field.value = key === 'vulkanDevice' && value < 0 ? '' : value;
       if (caps.defaults[key] !== undefined) field.placeholder = key.startsWith('userDataRoot') && rules.curBuild()?.basic
-        ? caps.defaults[key].replace(/-normal-015$/, '-basic-015') : caps.defaults[key];
+        ? caps.defaults[key].replace(/-normal-016$/, '-basic-016') : caps.defaults[key];
     });
     showVideo();
   }
@@ -64,7 +64,7 @@ export function createSettingsPanel(ctx) {
   showBuilds(allBuilds);
   ctx.onLanguage(() => {
     listBuilds();
-    if (caps.version) el('launcherVersion').textContent = t('settings.version', { version: caps.version.label + ' · ReXGlue 0.15.0' });
+    if (caps.version) el('launcherVersion').textContent = t('settings.version', { version: caps.version.label + ' · ReXGlue 0.16.0' });
   });
   if (!allBuilds.length) showStatus(t(caps.canBuild ? 'status.noBuild.canBuild' : 'status.noBuild'));
   el('setupBtn').addEventListener('click', e => {

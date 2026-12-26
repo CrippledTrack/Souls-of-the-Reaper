@@ -60,7 +60,7 @@ hands straight back to the original game function, so the game keeps its
 existing menus, autosave wording and version label, and one executable serves
 both modes. The standard builds use separate executables for Base and Update.
 
-### Linux native variants with RexGlue 0.15.0
+### Linux native variants with RexGlue 0.16.0
 
 Build with `python3 scripts/build_client.py --native-variants --shared-guest`.
 Run `python3 scripts/run_linux.py --native-variants --shared-guest --extra-features`

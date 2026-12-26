@@ -140,11 +140,11 @@ pub struct SourceTree<'a> {
     pub development: bool,
 }
 
-/// Only search the isolated 0.15.0 output directories.
+/// Only search the isolated 0.16.0 output directories.
 fn discover_tree(builds: &mut Vec<Build>, platform: Platform, root: &Path, label: &str, development: bool) {
     for (update, suffix) in [(false, ""), (true, "-update")] {
         let dir = root.join("port/out/build")
-            .join(format!("{}-basic{suffix}-015", platform.build_prefix()));
+            .join(format!("{}-basic{suffix}-016", platform.build_prefix()));
         for (basic, folder) in [(false, dir.join("normal")), (true, dir)] {
             let exe = folder.join(platform.executable());
             if exe.is_file() {
@@ -164,7 +164,7 @@ pub fn discover_builds(
     let mut builds = Vec::new();
     let installed = launcher_dir.join(platform.executable());
     if installed.is_file() {
-        let marker = fs::read_to_string(launcher_dir.join("rexglue-0.15.0")).unwrap_or_default();
+        let marker = fs::read_to_string(launcher_dir.join("rexglue-0.16.0")).unwrap_or_default();
         let game = launcher_dir.join("game");
         match marker.trim() {
             variant @ ("base" | "base-basic" | "update" | "update-basic") => {
@@ -310,11 +310,12 @@ mod tests {
     }
 
     #[test]
-    fn only_discovers_015_hosts_and_keeps_basic_separate() {
-        let root = scratch("discover015");
+    fn only_discovers_016_hosts_and_keeps_basic_separate() {
+        let root = scratch("discover016");
         let out = root.join("port/out/build");
-        for name in ["linux-amd64-relwithdebinfo", "linux-basic-015", "linux-basic-015/normal",
-                     "linux-basic-update-015/normal"] {
+        for name in ["linux-amd64-relwithdebinfo", "linux-basic-update-015",
+                     "linux-basic-016", "linux-basic-016/normal",
+                     "linux-basic-update-016/normal"] {
             fs::create_dir_all(out.join(name)).unwrap();
             fs::write(out.join(name).join("diablo3"), "").unwrap();
         }
@@ -322,16 +323,17 @@ mod tests {
         let builds = discover_builds(Platform::Linux, &root, &[root.clone()], &[]);
         assert_eq!(builds.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
             ["base", "extras", "base-plain", "update", "update-extras"]);
-        assert!(builds[2].executable.ends_with("linux-basic-015/diablo3"));
+        assert!(builds[2].executable.ends_with("linux-basic-016/diablo3"));
         assert!(builds[1].glyphs);
     }
 
     #[test]
-    fn packaged_build_requires_015_marker() {
-        let root = scratch("packaged015");
+    fn packaged_build_requires_016_marker() {
+        let root = scratch("packaged016");
         fs::write(root.join("diablo3.exe"), "pc_use_saved_render_scale").unwrap();
-        assert!(discover_builds(Platform::Windows, &root, &[], &[]).is_empty());
         fs::write(root.join("rexglue-0.15.0"), "update-basic").unwrap();
+        assert!(discover_builds(Platform::Windows, &root, &[], &[]).is_empty());
+        fs::write(root.join("rexglue-0.16.0"), "update-basic").unwrap();
         let builds = discover_builds(Platform::Windows, &root, &[], &[]);
         assert_eq!(builds.len(), 1);
         assert_eq!(builds[0].id, "update-plain");

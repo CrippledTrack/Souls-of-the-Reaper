@@ -27,6 +27,7 @@ class RexGlueBasicTests(unittest.TestCase):
                 basic.write_manifest(self.game, xex, update)
                 manifest = self.root / f"{variant}_manifest.toml"
                 text = manifest.read_text()
+                self.assertIn('sdk_version = "0.16.0"', text)
                 self.assertIn(f'file_path = "{xex.as_posix()}"', text)
                 self.assertIn(f'setjmp_address = 0x{address}', text)
                 self.assertIn(f'"{variant}-switch.toml"', text)
@@ -40,13 +41,13 @@ class RexGlueBasicTests(unittest.TestCase):
 
     def test_launcher_sdk_report_omits_converter(self):
         with patch.object(build_client, "HOST", "linux"), patch("builtins.print") as output:
-            build_client.main(["--rexglue-015", "--print-sdk-status"])
+            build_client.main(["--rexglue-016", "--print-sdk-status"])
         status = json.loads(output.call_args.args[0])
         self.assertEqual(status["commit"], basic.lock()["commit"])
         self.assertNotIn("converter", status)
 
     def test_sdk_identity_is_separate(self):
-        args = argparse.Namespace(rexglue_015=True, sdk_prefix=self.root)
+        args = argparse.Namespace(rexglue_016=True, sdk_prefix=self.root)
         with patch.object(basic, "PREFIX", self.root), patch.object(build_client, "WINDOWS", False):
             self.assertEqual(build_client.sdk_state(args), "missing")
             (self.root / "bin").mkdir()
@@ -74,7 +75,7 @@ class RexGlueBasicTests(unittest.TestCase):
         self.assertNotIn("--runtime.title_memory_mb=0", update)
 
     def test_normal_and_extras_share_a_host_and_only_extras_loads_saved_options(self):
-        args = argparse.Namespace(basic=False, rexglue_015=True, extra_features=False,
+        args = argparse.Namespace(basic=False, rexglue_016=True, extra_features=False,
                                   plain=False, game_dir=self.game, state_dir=self.root,
                                   title_update=None, probe=False, render_smoke=False)
         (self.root / "pc-settings.ini").write_text("window_mode=1\nrender_scale=2\n")
@@ -96,7 +97,7 @@ class RexGlueBasicTests(unittest.TestCase):
 
     def test_force_codegen_once_per_title_in_either_host_order(self):
         args = argparse.Namespace(game_dir=self.game, game_dir_update=None, sdk_prefix=self.root, jobs=2,
-                                  cmake="cmake", rexglue_015=True, regenerate=True)
+                                  cmake="cmake", rexglue_016=True, regenerate=True)
         with patch.object(build_client, "WINDOWS", False), patch.object(build_client, "MACOS", False), \
                 patch.object(build_client, "run") as run:
             for variant in ("base-plain", "update", "base", "update-plain"):
@@ -113,9 +114,9 @@ class RexGlueBasicTests(unittest.TestCase):
                 patch.object(build_client, "converter_state", side_effect=AssertionError), \
                 patch.object(build_client.codegen_title_update, "stamp_current", side_effect=AssertionError), \
                 patch.object(build_client, "run") as run:
-            build_client.main(["--rexglue-015", "--variants", "base,update", "--no-sdk-download"])
+            build_client.main(["--rexglue-016", "--variants", "base,update", "--no-sdk-download"])
         self.assertEqual(run.call_count, 2)
         for call in run.call_args_list:
-            self.assertIn("--rexglue-015", call.args)
+            self.assertIn("--rexglue-016", call.args)
             self.assertNotIn("--basic", call.args)
             self.assertNotIn("--no-extra-features", call.args)

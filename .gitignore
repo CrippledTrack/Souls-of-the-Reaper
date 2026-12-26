@@ -104,7 +104,7 @@ launcher/tauri/src-tauri/gen/
 # macOS Finder metadata
 .DS_Store
 
-# RexGlue 0.15 local manifests contain absolute game paths
+# RexGlue 0.16 local manifests contain absolute game paths
 port/basic/*_manifest.toml
 port/basic/generated/
 launcher/iced/target/

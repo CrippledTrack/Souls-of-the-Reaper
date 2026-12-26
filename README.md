@@ -17,7 +17,7 @@ Download the latest release from the [Releases](../../releases) page, extract th
 Detailed guides live in [`docs/`](docs/README.md): [building the game](docs/building-the-game.md) and [building the launcher](docs/building-the-launcher.md).
 
 On Linux or Windows, one command builds everything from your own disc image (and,
-optionally, the USA Title Update package). The current launcher requires `--rexglue-015` and supports game compilation on Linux. See [the 0.15.0 instructions](docs/building-the-game.md#linux-builds-with-rexglue-0150). The following command builds the older patched runtime:
+optionally, the USA Title Update package). The current launcher requires `--rexglue-016` and supports game compilation on Linux. See [the 0.16.0 instructions](docs/building-the-game.md#linux-builds-with-rexglue-0160). The following command builds the older patched runtime:
 
 ```sh
 python3 scripts/build_client.py --iso /path/to/disc.iso [--title-update /path/to/title-update]
@@ -38,10 +38,9 @@ optional PC features), compiled without the Shadow renderer, so the launcher off
 `--basic` to `build_client.py` to build any executable this way (`build_linux.py`,
 `build_windows.py` and `build_macos.py` take `--basic` too).
 
-Try the [native Iced launcher](launcher/iced/README.md) with
-`cargo run --locked --manifest-path launcher/iced/Cargo.toml`.
-It shares settings with the [Tauri release launcher](launcher/tauri/README.md).
-Both discover only 0.15.0 hosts.
+The [Tauri release launcher](launcher/tauri/README.md) discovers separate
+0.16.0 hosts. Use the [Linux run script](docs/building-the-game.md#native-normal-and-extras-on-linux)
+for combined Base and Update executables.
 The patched SDK options and profile controls below apply to older builds.
 
 ### Linux (Vulkan)
@@ -98,7 +97,7 @@ can drop `--build-sdk`, and `--skip-codegen` reuses generated sources.
 
 Output: `port\out\build\win-amd64-relwithdebinfo\diablo3.exe`
 
-The 0.15.0 launcher ignores this older Windows executable.
+The 0.16.0 launcher ignores this older Windows executable.
 
 **1b. Build the title update (optional)**
 
@@ -134,7 +133,7 @@ pwsh -File scripts\run_windows.ps1 -Backend vulkan -ExtraFeatures
 **3. Build the launcher (optional)**
 
 Building the launcher UI on Windows requires the following dependencies. The Windows
-game build is still pending migration to 0.15.0.
+game build is still pending migration to 0.16.0.
 
 - [Rust](https://rustup.rs/) (stable) with the MSVC toolchain (the Visual Studio 2022 C++ workload covers the build tools)
 - [Node.js](https://nodejs.org/) with npm

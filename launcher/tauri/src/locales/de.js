@@ -7,7 +7,7 @@ export default {
   "menu.display": "Anzeige",
   "menu.frameRate": "Bildrate",
   "menu.gameVersion": "Spielversion",
-  "menu.gameVersion.tip": "ReXGlue-0.15.0-Build auswählen. Das Update liegt im Spielordner.",
+  "menu.gameVersion.tip": "ReXGlue-0.16.0-Build auswählen. Das Update liegt im Spielordner.",
   "menu.inGame.tip": "„Im Spiel“ behält die Wahl aus Optionen > Video.",
   "menu.internalResolution": "Interne Auflösung",
   "menu.internalResolution.tip": "Rendert in höherer echter Auflösung – schärfer, mehr GPU-Last.",

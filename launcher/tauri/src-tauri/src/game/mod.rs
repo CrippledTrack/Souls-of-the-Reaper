@@ -1,4 +1,4 @@
-//! Build discovery, validation and ReXGlue 0.15.0 launch settings.
+//! Build discovery, validation and ReXGlue 0.16.0 launch settings.
 
 mod platform;
 mod builds;

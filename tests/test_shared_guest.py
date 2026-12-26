@@ -1,4 +1,4 @@
-"""Small synthetic RexGlue 0.15 shards, independent of game data and SDK."""
+"""Small synthetic RexGlue 0.16 shards, independent of game data and SDK."""
 import argparse
 import json
 from pathlib import Path
@@ -89,7 +89,7 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
             self.assertEqual(Path(cmd[0]), rexglue_basic.SHARED_BUILD / variant / "diablo3")
 
     def test_normal_and_extras_share_pc_host_and_keep_basic_separate(self):
-        args = argparse.Namespace(basic=False, shared_guest=True, rexglue_015=True, plain=False,
+        args = argparse.Namespace(basic=False, shared_guest=True, rexglue_016=True, plain=False,
                                   game_dir=self.root, state_dir=self.out, probe=False, render_smoke=False)
         (self.root / "update/Default.xex").touch()
         self.out.mkdir()
@@ -147,7 +147,7 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
         one, two, configure, compile_both = run.call_args_list
         base, update = sorted([one, two], key=lambda cmd: "--title-update" in cmd.args)
         for command in [base, update]:
-            for arg in ["--basic", "--rexglue-015", "--codegen-only"]:
+            for arg in ["--basic", "--rexglue-016", "--codegen-only"]:
                 self.assertIn(arg, command.args)
         self.assertNotIn("--title-update", base.args)
         self.assertIn("--title-update", update.args)

@@ -63,5 +63,5 @@ test('Choosing a language translates the menu and the page text, panels included
   assert.equal(doc.querySelector('.fontlink').title, 'Fuente «Old Fenris» por Fernando Forero');
   // Not translated yet: the panel keeps working in English.
   assert.equal(doc.querySelector('#setup h2').textContent, 'Launch settings');
-  assert.equal(doc.getElementById('launcherVersion').textContent, 'Launcher build abc1234 · ReXGlue 0.15.0');
+  assert.equal(doc.getElementById('launcherVersion').textContent, 'Launcher build abc1234 · ReXGlue 0.16.0');
 });

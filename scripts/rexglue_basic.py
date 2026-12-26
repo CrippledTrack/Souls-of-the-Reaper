@@ -1,4 +1,4 @@
-"""Stock RexGlue 0.15.0 for Linux and Apple Silicon builds, isolated from the patched SDK."""
+"""Stock RexGlue 0.16.0 for Linux and Apple Silicon builds, isolated from the patched SDK."""
 import hashlib
 import json
 import sys
@@ -9,12 +9,12 @@ from title_updates import DISC_SHA256, USA_UPDATE_SHA256, update_layout
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "port/basic"
-SOURCE = ROOT / "tools/rexglue-sdk-015"
-PREFIX = ROOT / "tools/rex015-install"
+SOURCE = ROOT / "tools/rexglue-sdk-016"
+PREFIX = ROOT / "tools/rex016-install"
 NATIVE_PLATFORM = "macos-arm64" if sys.platform == "darwin" else "linux"
-NATIVE_BUILD = ROOT / f"port/out/build/{NATIVE_PLATFORM}-native-015"
-SHARED_BUILD = ROOT / "port/out/build/linux-shared-015"
-SDK_BUILD = ROOT / "port/out/sdk-015"
+NATIVE_BUILD = ROOT / f"port/out/build/{NATIVE_PLATFORM}-native-016"
+SHARED_BUILD = ROOT / "port/out/build/linux-shared-016"
+SDK_BUILD = ROOT / "port/out/sdk-016"
 
 
 def lock():
@@ -22,7 +22,7 @@ def lock():
 
 
 def build_dir(update):
-    return ROOT / "port/out/build" / ("linux-basic-update-015" if update else "linux-basic-015")
+    return ROOT / "port/out/build" / ("linux-basic-update-016" if update else "linux-basic-016")
 
 
 def host_dir(update, plain):
@@ -72,7 +72,7 @@ def entrypoint(xex, update, native=False):
 
 
 def project_header(game):
-    return ('[project]\nname = "diablo3"\nsdk_version = "0.15.0"\n'
+    return ('[project]\nname = "diablo3"\nsdk_version = "0.16.0"\n'
             f'game_root = {json.dumps(game.as_posix(), ensure_ascii=False)}\n\n')
 
 
@@ -126,7 +126,7 @@ def configure_pair(args, run, source, build, *flags):
 
 
 def native_build_dir(shared):
-    return ROOT / f"port/out/build/{NATIVE_PLATFORM}-native-shared-015" if shared else NATIVE_BUILD
+    return ROOT / f"port/out/build/{NATIVE_PLATFORM}-native-shared-016" if shared else NATIVE_BUILD
 
 
 def native_host_dir(shared, plain):

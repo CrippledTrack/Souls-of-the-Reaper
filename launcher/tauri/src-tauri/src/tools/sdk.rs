@@ -1,4 +1,4 @@
-//! ReXGlue 0.15.0 SDK status.
+//! ReXGlue 0.16.0 SDK status.
 
 use super::*;
 use crate::game::Platform;
@@ -18,7 +18,7 @@ pub fn sdk_status_from_script(python: &Path, repo: &Path) -> Option<Sdk> {
     let mut command = Command::new(python);
     command
         .arg(script)
-        .arg("--rexglue-015")
+        .arg("--rexglue-016")
         .arg("--print-sdk-status")
         .current_dir(repo)
         .envs(PYTHON_UTF8)
@@ -57,7 +57,7 @@ pub fn sdk_status(platform: Platform, repo: &Path) -> Sdk {
         .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or_default();
     let text = |key: &str| lock[key].as_str().unwrap_or_default().to_string();
-    let prefix = repo.join("tools/rex015-install");
+    let prefix = repo.join("tools/rex016-install");
     let present = platform == Platform::Linux && prefix.join("bin/rexglue").is_file();
     let stamp = fs::read(prefix.join(".sotr-sdk.json"))
         .ok()
@@ -92,12 +92,12 @@ mod tests {
             (sdk.repository.as_str(), sdk.commit.as_str()),
             ("https://example.test/sdk.git", "abc123")
         );
-        fs::create_dir_all(repo.join("tools/rex015-install/bin")).unwrap();
-        fs::write(repo.join("tools/rex015-install/bin/rexglue"), "").unwrap();
+        fs::create_dir_all(repo.join("tools/rex016-install/bin")).unwrap();
+        fs::write(repo.join("tools/rex016-install/bin/rexglue"), "").unwrap();
         assert!(sdk_status(Platform::Linux, &repo).stale);
         fs::copy(
             repo.join("port/basic/rexglue.lock.json"),
-            repo.join("tools/rex015-install/.sotr-sdk.json"),
+            repo.join("tools/rex016-install/.sotr-sdk.json"),
         )
         .unwrap();
         assert!(sdk_status(Platform::Linux, &repo).installed);

@@ -3,7 +3,7 @@ project(diablo3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(rexglue 0.15.0 EXACT REQUIRED CONFIG)
+find_package(rexglue 0.16.0 EXACT REQUIRED CONFIG)
 # Stock SDK variant dispatch, isolated from the two single-title trees.
 if(SOULS_NATIVE_VARIANTS)
     rexglue_project(native OUTPUT_DIR generated/native)
@@ -49,7 +49,7 @@ rexglue_project(${variant} OUTPUT_DIR generated/${variant})
 function(souls_link_host exe target)
     string(SHA256 key "${CMAKE_CXX_COMPILER}|${CMAKE_CXX_FLAGS}|${CMAKE_BUILD_TYPE}|${rexglue_DIR}")
     string(SUBSTRING "${key}" 0 16 key)
-    get_filename_component(build "${CMAKE_CURRENT_BINARY_DIR}/../linux-host-015/${key}" ABSOLUTE)
+    get_filename_component(build "${CMAKE_CURRENT_BINARY_DIR}/../linux-host-016/${key}" ABSOLUTE)
     set(archive "${build}/${CMAKE_STATIC_LIBRARY_PREFIX}${target}${CMAKE_STATIC_LIBRARY_SUFFIX}")
     add_custom_target(${target}
         COMMAND "${CMAKE_COMMAND}" "-Dbuild=${build}" "-Dtarget=${target}"
@@ -82,7 +82,7 @@ endif()
 
 # Package this file beside the executable so the launcher can identify the host
 # without guessing its SDK or title variant from the user's installed game data.
-file(GENERATE OUTPUT "$<TARGET_FILE_DIR:diablo3>/rexglue-0.15.0" CONTENT "${variant}-basic\n")
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:diablo3>/rexglue-0.16.0" CONTENT "${variant}-basic\n")
 if(TARGET diablo3_pc)
-    file(GENERATE OUTPUT "$<TARGET_FILE_DIR:diablo3_pc>/rexglue-0.15.0" CONTENT "${variant}\n")
+    file(GENERATE OUTPUT "$<TARGET_FILE_DIR:diablo3_pc>/rexglue-0.16.0" CONTENT "${variant}\n")
 endif()

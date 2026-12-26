@@ -56,7 +56,7 @@ test('Launch settings show defaults and save a blank Vulkan device as automatic'
 test('Missing builds hide the selector and explain where to look', () => {
   const { rows, doc } = tauriPage({ builds: [], canBuild: false });
   assert.equal(rows()[0].label, 'Render Path');
-  assert.match(doc.getElementById('launchStatus').textContent, /No ReXGlue 0[.]15[.]0 game build found/);
+  assert.match(doc.getElementById('launchStatus').textContent, /No ReXGlue 0[.]16[.]0 game build found/);
   assert.equal(doc.getElementById('buildPanel').hidden, true);
   assert.equal(doc.getElementById('openBuild').hidden, true, 'release installs cannot build');
 });
@@ -73,7 +73,7 @@ test('Cancelled settings edits are not used by Play', async () => {
 
 test('Launch settings show the launcher build revision when the host reports it', () => {
   const { doc } = tauriPage({ caps: { version: { commit: 'c94f5ebdcb3c9d1a460ca48e04f9758448f8d518', dirty: true, label: 'c94f5ebd (modified)' } } });
-  assert.equal(doc.getElementById('launcherVersion').textContent, 'Launcher build c94f5ebd (modified) · ReXGlue 0.15.0');
+  assert.equal(doc.getElementById('launcherVersion').textContent, 'Launcher build c94f5ebd (modified) · ReXGlue 0.16.0');
   assert.equal(tauriPage().doc.getElementById('launcherVersion').textContent, '');
 });
 

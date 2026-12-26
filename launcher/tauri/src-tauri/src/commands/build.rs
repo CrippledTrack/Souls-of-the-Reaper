@@ -60,7 +60,7 @@ pub async fn start_build(
     request: BuildRequest,
 ) -> Result<Vec<Build>, Message> {
     if host.platform != Platform::Linux {
-        return Err(msg!("err.build.requires015"));
+        return Err(msg!("err.build.requires016"));
     }
     // Held until this returns. A second build is turned away here, before the
     // tool check and the source fetch, not when the script would start.
@@ -108,7 +108,7 @@ pub async fn start_build(
         sources::tag_release(&repo, &git, tag);
     }
     if !repo.join("scripts/rexglue_basic.py").is_file() || !repo.join("port/basic/rexglue.lock.json").is_file() {
-        return Err(msg!("err.build.requires015"));
+        return Err(msg!("err.build.requires016"));
     }
     let python = tool_path("python").unwrap_or_default();
     let report = if fetch { tools::detect(host.platform, &repo, &request.cmake) } else { report };

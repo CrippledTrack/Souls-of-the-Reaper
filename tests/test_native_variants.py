@@ -41,6 +41,7 @@ class NativeVariantTests(unittest.TestCase):
         basic.write_native_manifest(self.game, self.game)
         manifest = self.project / "native_manifest.toml"
         text = manifest.read_text()
+        self.assertIn('sdk_version = "0.16.0"', text)
         self.assertIn('[variant.base.entrypoint]', text)
         self.assertIn('[variant.update.entrypoint]', text)
         self.assertIn(str(self.game / "update/Default.xex"), text)
@@ -108,7 +109,7 @@ class NativeVariantTests(unittest.TestCase):
                 self.assertIn(basic.native_build_dir(shared), compile_.args)
 
     def test_combined_host_has_its_own_build_and_launch_path(self):
-        args = argparse.Namespace(basic=True, rexglue_015=True, shared_guest=True, native_variants=True,
+        args = argparse.Namespace(basic=True, rexglue_016=True, shared_guest=True, native_variants=True,
                                   title_update=None, game_dir=self.game, game_dir_update=None,
                                   state_dir=self.root, probe=False, render_smoke=False, regenerate=False,
                                   cmake="cmake", sdk_prefix=self.root, jobs=4, variants=["base-plain", "update-plain"])
@@ -128,14 +129,14 @@ class NativeVariantTests(unittest.TestCase):
             build = basic.native_build_dir(True)
             commands = []
             basic.configure_pair(args, lambda *cmd: commands.append(cmd), self.project, build)
-        self.assertEqual(build.name, "macos-arm64-native-shared-015")
+        self.assertEqual(build.name, "macos-arm64-native-shared-016")
         self.assertIn("-DCMAKE_CXX_FLAGS=-mcpu=apple-m1", commands[0])
         self.assertFalse(any("fuse-ld" in str(arg) for arg in commands[0]))
 
     def test_shared_pc_build_reuses_one_target_for_both_titles(self):
         args = argparse.Namespace(game_dir=self.game, game_dir_update=None, sdk_prefix=self.root,
                                   cmake="cmake", jobs=4, regenerate=False, shared_guest=True,
-                                  native_variants=True, rexglue_015=True)
+                                  native_variants=True, rexglue_016=True)
         for variants, expected in [
             (["base", "update"], ["diablo3_pc"]),
             (["base", "update", "base-plain", "update-plain"], ["diablo3", "diablo3_pc"]),
@@ -150,7 +151,7 @@ class NativeVariantTests(unittest.TestCase):
             self.assertEqual(compile_[compile_.index("--target") + 1:], expected)
 
     def test_normal_and_extras_dispatch(self):
-        args = argparse.Namespace(basic=False, plain=False, rexglue_015=True, shared_guest=True,
+        args = argparse.Namespace(basic=False, plain=False, rexglue_016=True, shared_guest=True,
                                   native_variants=True, game_dir=self.game, state_dir=self.root,
                                   probe=False, render_smoke=False)
         for args.title_update, title in [(None, "base"), ("usa", "update")]:

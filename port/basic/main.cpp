@@ -1,4 +1,3 @@
-#include "sdl_input.h"
 #include <rex/app/title_app.h>
 #include <rex/filesystem/file_system.h>
 #if REX_PLATFORM_LINUX
@@ -39,11 +38,6 @@ class Diablo3App final : public rex::app::TitleApp {
   }
 
  protected:
-  void OnRegisterModules(std::vector<rex::IModule*>& modules) override {
-    TitleApp::OnRegisterModules(modules);
-    modules.push_back(&input_module_);
-  }
-
 #ifdef SOULS_ENABLE_EXTRA_FEATURES
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     REX_TRY_VOID(TitleApp::OnConfigure(settings));
@@ -87,9 +81,6 @@ class Diablo3App final : public rex::app::TitleApp {
     }
     return TitleApp::OnTitleLaunch(title);
   }
-
- private:
-  d3::SdlInputModule input_module_;
 };
 
 REX_TITLE_APP(Diablo3App)

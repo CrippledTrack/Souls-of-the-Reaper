@@ -12,7 +12,7 @@ test('Only the pinned SDK is checked even if an old report includes a converter'
   click(doc.getElementById('setupBtn'));
   click(doc.getElementById('openBuild'));
   await tick();
-  assert.match(doc.getElementById('toolList').textContent, /ReXGlue SDK 0\.15\.0/);
+  assert.match(doc.getElementById('toolList').textContent, /ReXGlue SDK 0\.16\.0/);
   assert.doesNotMatch(doc.getElementById('toolList').textContent, /XenosRecomp/);
   click(doc.getElementById('startBuild'));
   await tick(); await tick();
@@ -392,7 +392,7 @@ test('After a build the best of what was built is selected: update over base, ex
   assert.equal(await run(false, false), 'Base (Basic)');
 });
 
-test('Standalone skips a stable release that predates 0.15.0', async () => {
+test('Standalone skips a stable release that predates 0.16.0', async () => {
   const p = tauriPage({ builds: [], caps: { standalone: true, canBuildStable: false, canBuildDevelopment: true } });
   await tick();
   assert.equal(p.doc.getElementById('versionRow').hidden, true);

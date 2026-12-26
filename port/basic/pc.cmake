@@ -44,7 +44,7 @@ function(souls_pc_sources target headers)
         OUTPUT_VARIABLE tag OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     target_sources(${target} PRIVATE "${features}/pc_features.cpp")
     target_include_directories(${target} PRIVATE "${root}" "${features}" "${headers}")
-    target_compile_definitions(${target} PRIVATE SOULS_REXGLUE_015=1 SOULS_ENABLE_EXTRA_FEATURES=1)
+    target_compile_definitions(${target} PRIVATE SOULS_REXGLUE_016=1 SOULS_ENABLE_EXTRA_FEATURES=1)
     set_source_files_properties("${features}/pc_features.cpp" PROPERTIES COMPILE_DEFINITIONS
         "SOULS_BUILD_TAG=\"${tag}\";SOULS_BUILD_COMMIT=\"${commit}\"")
 endfunction()

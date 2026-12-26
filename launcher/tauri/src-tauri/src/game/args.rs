@@ -1,4 +1,4 @@
-//! Launcher choices mapped to stock ReXGlue 0.15.0 settings.
+//! Launcher choices mapped to stock ReXGlue 0.16.0 settings.
 
 use super::*;
 use crate::message::{msg, Message};
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn overlay_and_extras_use_sdk_settings() {
-        let dir = scratch("015 args");
+        let dir = scratch("016 args");
         fs::create_dir(dir.join("update")).unwrap();
         fs::write(dir.join("update/Default.xex"), "").unwrap();
         fs::write(dir.join("pc-settings.ini"), "render_scale=3\nwindow_mode=1").unwrap();

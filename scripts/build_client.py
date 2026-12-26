@@ -144,8 +144,8 @@ def task_arguments(args):
     """The options a `--task` child needs to find the same folders and tools."""
     options = ["--game-dir", args.game_dir, "--sdk-source", args.sdk_source, "--sdk-prefix", args.sdk_prefix,
                "--profile", profile_of(args).id, "--cmake", args.cmake, "--jobs", args.jobs]
-    if getattr(args, "rexglue_015", False):
-        options.append("--rexglue-015")
+    if getattr(args, "rexglue_016", False):
+        options.append("--rexglue-016")
     if args.game_dir_update:
         options += ["--game-dir-update", args.game_dir_update]
     return [str(option) for option in options]
@@ -231,7 +231,7 @@ def sdk_state(args):
         built = (args.sdk_prefix / "bin/rexglue").is_file()
     if not built:
         return "missing"
-    if getattr(args, "rexglue_015", False):
+    if getattr(args, "rexglue_016", False):
         if args.sdk_prefix != rexglue_basic.PREFIX.resolve():
             return "current"
         try:
@@ -349,7 +349,7 @@ def basic_variants(args):
 def build_sdk(args):
     """Clone, patch, build and install the pinned SDK of the profile."""
     sdk = argparse.Namespace(sdk_source=args.sdk_source, sdk_prefix=args.sdk_prefix, jobs=args.jobs,
-                             profile=profile_of(args).id, rexglue_015=getattr(args, "rexglue_015", False))
+                             profile=profile_of(args).id, rexglue_016=getattr(args, "rexglue_016", False))
     if WINDOWS:
         build_windows.build_sdk(sdk)
     elif MACOS:
@@ -406,8 +406,8 @@ def build_variant(args, variant, codegen=None):
     if variant in getattr(args, "basic_variants", ()):
         command.append("--basic")
     # Reuse sources generated earlier from the same executable, hints and SDK code generator.
-    if getattr(args, "rexglue_015", False):
-        command.append("--rexglue-015")
+    if getattr(args, "rexglue_016", False):
+        command.append("--rexglue-016")
         if getattr(args, "shared_guest", False):
             command.append("--codegen-only")
         # Normal and Basic consume the same guest objects for a title.
@@ -417,7 +417,7 @@ def build_variant(args, variant, codegen=None):
             and codegen_title_update.stamp_current(codegen_kind(variant))):
         command.append("--skip-codegen")
     run(*command)
-    if getattr(args, "rexglue_015", False):
+    if getattr(args, "rexglue_016", False):
         generated.add(codegen_kind(variant))
 
 
@@ -442,7 +442,7 @@ def generate_shared(args):
 def variant_build_dir(args, variant):
     """Where build_linux.py / build_windows.py / build_macos.py put a variant's executable for this profile."""
     update, plain = VARIANTS[variant]
-    if getattr(args, "rexglue_015", False):
+    if getattr(args, "rexglue_016", False):
         if getattr(args, "native_variants", False):
             return rexglue_basic.native_host_dir(getattr(args, "shared_guest", False), plain)
         if getattr(args, "shared_guest", False):
@@ -460,8 +460,8 @@ def build_and_stage(args, variant, codegen=None):
     """Compile a game build, then make sure the shader converter sits beside it. The
     game's CMake copies it after linking, but only when the executable was relinked."""
     build_variant(args, variant, codegen)
-    if getattr(args, "rexglue_015", False):
-        return  # Neither 0.15 host uses Shadow.
+    if getattr(args, "rexglue_016", False):
+        return  # Neither 0.16 host uses Shadow.
     build = variant_build_dir(args, variant)
     if variant in getattr(args, "basic_variants", ()):
         # No Shadow renderer: drop a converter an earlier plain build of this folder staged.
@@ -485,7 +485,7 @@ def plan(args):
     need_sdk = compile_needed and not sdk_installed(args)
     # The Shadow renderer's shader converter, a pinned component built once like the SDK.
     # Basic builds have no Shadow renderer, so they do not need it.
-    need_converter = (compile_needed and not getattr(args, "rexglue_015", False)
+    need_converter = (compile_needed and not getattr(args, "rexglue_016", False)
                       and converter_state() != "current"
                       and any(v not in getattr(args, "basic_variants", ()) for v in args.variants))
     profile = profile_of(args)
@@ -506,7 +506,7 @@ def plan(args):
     if problems:
         raise BuildError("\n".join(problems))
     if need_sdk and HOST == "macos" and getattr(args, "native_variants", False):
-        raise BuildError("Use --sdk-prefix with the extracted RexGlue 0.15.0 mac-arm64 SDK.")
+        raise BuildError("Use --sdk-prefix with a locally built RexGlue 0.16.0 mac-arm64 SDK.")
     if need_sdk and args.no_sdk_download:
         raise BuildError("The pinned ReXGlue SDK is not built yet and downloading it was not approved."
                          if sdk_state(args) == "missing" else
@@ -568,8 +568,8 @@ def plan(args):
         first = codegen_kind(args.variants[0])
         later = {}
         for kind in dict.fromkeys(codegen_kind(v) for v in args.variants):
-            # The 0.15 SDK schedules its own codegen through CMake.
-            if getattr(args, "rexglue_015", False):
+            # The 0.16 SDK schedules its own codegen through CMake.
+            if getattr(args, "rexglue_016", False):
                 break
             if kind != first and (args.regenerate or not codegen_title_update.stamp_current(kind)):
                 later[kind] = Early(args, f"codegen-{kind}")
@@ -621,24 +621,24 @@ def main(argv=None):
     parser.add_argument("--basic", action="store_true",
                         help="Build basic: the game without the optional PC features or the Shadow renderer. "
                              "Executables without a verified port of those always build this way")
-    parser.add_argument("--rexglue-015", action="store_true",
-                        help="Build with stock RexGlue 0.15.0 on Linux without Shadow")
+    parser.add_argument("--rexglue-016", action="store_true",
+                        help="Build with stock RexGlue 0.16.0 on Linux without Shadow")
     parser.add_argument("--native-variants", action="store_true",
                         help="Build one Linux or Apple Silicon executable per host with SDK-native variant dispatch")
     parser.add_argument("--shared-guest", action="store_true",
-                        help="Share generated functions across Base and Update on 0.15 (defaults to both)")
+                        help="Share generated functions across Base and Update on 0.16 (defaults to both)")
     args = parser.parse_args(argv)
     if args.native_variants and not (args.basic or args.shared_guest):
         parser.error("--native-variants requires --basic or --shared-guest")
     if args.shared_guest or args.native_variants:
         if args.data_only:
             parser.error("A paired build requires a compile step")
-        args.rexglue_015 = True
+        args.rexglue_016 = True
         if args.variants is None:
             args.variants = "base,update"
     mac_native = HOST == "macos" and MACOS_ARCH == "arm64" and args.native_variants
-    if args.rexglue_015 and ((HOST != "linux" and not mac_native) or args.profile != "normal"):
-        parser.error("--rexglue-015 requires the normal profile on Linux or --native-variants on Apple Silicon")
+    if args.rexglue_016 and ((HOST != "linux" and not mac_native) or args.profile != "normal"):
+        parser.error("--rexglue-016 requires the normal profile on Linux or --native-variants on Apple Silicon")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.variants is None:
@@ -656,7 +656,7 @@ def main(argv=None):
     for legacy in (ROOT / "game-update", ROOT / "game-tu2"):  # game-tu2 predates the rename
         if args.game_dir_update is None and legacy.exists() and update_ready(legacy):
             args.game_dir_update = legacy
-    source, prefix = ((rexglue_basic.SOURCE, rexglue_basic.PREFIX) if args.rexglue_015
+    source, prefix = ((rexglue_basic.SOURCE, rexglue_basic.PREFIX) if args.rexglue_016
                       else default_sdk_paths(profile_of(args)))
     args.sdk_source, args.sdk_prefix = args.sdk_source or source, args.sdk_prefix or prefix
     for name in ("iso", "title_update", "game_dir", "game_dir_update", "sdk_source", "sdk_prefix", "patcher"):
@@ -664,14 +664,14 @@ def main(argv=None):
         if value is not None:
             setattr(args, name, value.expanduser().resolve())
     if args.print_sdk_status:
-        lock = rexglue_basic.lock() if args.rexglue_015 else sdk_patches.lock()
+        lock = rexglue_basic.lock() if args.rexglue_016 else sdk_patches.lock()
         if WINDOWS:
             build_windows.add_tool_paths()
         profile = profile_of(args)
         status = {"state": sdk_state(args), "repository": lock["repository"], "commit": lock["commit"],
                   "profile": {"id": profile.id, "label": profile.label, "summary": profile.summary,
                               "tools": profile.tool_status()}}
-        if not args.rexglue_015:
+        if not args.rexglue_016:
             converter = shader_converter.lock()
             status["converter"] = {"state": converter_state(), "repository": converter["repository"],
                                    "commit": converter["commit"]}

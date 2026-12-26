@@ -1,5 +1,5 @@
 # sub_82D682D0 dispatches through the 17-byte table at 0x82237780.
-# 0.15 auto-detection reads past index 16 into the next record and emits
+# SDK auto-detection reads past index 16 into the next record and emits
 # a branch into sub_82D68570, leaving three labels outside this function.
 [[switch_tables]]
 address = 0x82D683FC

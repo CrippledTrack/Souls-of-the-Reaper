@@ -7,7 +7,7 @@ export default {
   "menu.display": "Экран",
   "menu.frameRate": "Частота кадров",
   "menu.gameVersion": "Версия игры",
-  "menu.gameVersion.tip": "Выберите сборку ReXGlue 0.15.0. Обновление находится в папке игры.",
+  "menu.gameVersion.tip": "Выберите сборку ReXGlue 0.16.0. Обновление находится в папке игры.",
   "menu.inGame.tip": "«Из игры» — значение из Настройки > Видео.",
   "menu.internalResolution": "Внутреннее разрешение",
   "menu.internalResolution.tip": "Рендерит в более высоком реальном разрешении — чётче, но нагружает GPU сильнее.",

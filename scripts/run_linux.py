@@ -71,7 +71,7 @@ def launch_command(args, extra):
     if args.probe or args.render_smoke:
         name = "d3-gpu-probe" if args.probe else "d3-render-smoke"
         return [str(ROOT / "port/out/build/linux-probe" / name), *extra]
-    if getattr(args, "basic", False) or getattr(args, "rexglue_015", False):
+    if getattr(args, "basic", False) or getattr(args, "rexglue_016", False):
         import rexglue_basic
         game = args.game_dir.resolve()
         _, update, xex = update_layout(game) if args.title_update else (game, None, game / "Default.xex")
@@ -145,10 +145,10 @@ def main():
     mode.add_argument("--render-smoke", action="store_true")
     mode.add_argument("--extra-features", action="store_true",
                       help="Switch on the optional PC menu settings and read the saved render scale")
-    parser.add_argument("--rexglue-015", action="store_true", help="Run the Linux 0.15.0 host without Shadow")
+    parser.add_argument("--rexglue-016", action="store_true", help="Run the Linux 0.16.0 host without Shadow")
     parser.add_argument("--native-variants", action="store_true", help="Run the native Base and Update host")
-    parser.add_argument("--shared-guest", action="store_true", help="Run the shared guest Linux 0.15 build")
-    mode.add_argument("--basic", action="store_true", help="Run the stock RexGlue 0.15.0 basic build")
+    parser.add_argument("--shared-guest", action="store_true", help="Run the shared guest Linux 0.16 build")
+    mode.add_argument("--basic", action="store_true", help="Run the stock RexGlue 0.16.0 basic build")
     mode.add_argument("--plain", action="store_true",
                       help="Run the build compiled without the optional PC features")
     parser.add_argument("--title-update", choices=["usa"], help="Run the separate verified update build")
@@ -167,10 +167,10 @@ def main():
     if args.native_variants and not (args.basic or args.shared_guest):
         parser.error("--native-variants requires --basic or --shared-guest")
     if args.shared_guest or args.native_variants:
-        args.rexglue_015 = True
-    if args.basic or args.rexglue_015:
+        args.rexglue_016 = True
+    if args.basic or args.rexglue_016:
         if args.probe or args.render_smoke:
-            parser.error("--rexglue-015 requires a game launch")
+            parser.error("--rexglue-016 requires a game launch")
         if args.import_ps3_save or args.player_profile or args.username or args.profile != "normal":
             parser.error("The stock SDK does not use patched SDK profiles or PS3 imports")
         reserved = {"--game_data_root", "--user_data_root", "--title.game_root", "--title.entry",
@@ -194,8 +194,8 @@ def main():
             name += "-native-shared" if args.shared_guest else "-native"
         elif args.shared_guest:
             name += "-shared"
-        if args.basic or args.rexglue_015:
-            name += "-basic-015" if args.basic or args.plain else "-normal-015"
+        if args.basic or args.rexglue_016:
+            name += "-basic-016" if args.basic or args.plain else "-normal-016"
         args.state_dir = data_home / name
     command = launch_command(args, extra)
     if not pathlib.Path(command[0]).is_file():
@@ -208,9 +208,9 @@ def main():
             parser.error("Executable missing; run scripts/build_client.py --shared-guest" + flag)
         flag = " --probe" if args.probe or args.render_smoke else ((" --title-update usa" if args.title_update else "") + (" --no-extra-features" if args.plain else ""))
         if args.basic:
-            flag += " --basic --rexglue-015"
-        elif args.rexglue_015:
-            flag += " --rexglue-015"
+            flag += " --basic --rexglue-016"
+        elif args.rexglue_016:
+            flag += " --rexglue-016"
         parser.error("Executable missing; run scripts/build_linux.py" + flag)
     if not (args.probe or args.render_smoke):
         game = pathlib.Path(option_value(extra, "--game_data_root", str(args.game_dir.resolve())))

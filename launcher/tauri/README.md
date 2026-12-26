@@ -1,4 +1,4 @@
-# ReXGlue 0.15.0 launcher
+# ReXGlue 0.16.0 launcher
 
 The Tauri launcher uses the stock SDK on every platform. The **Build from disc image…**
 panel currently works on Linux. Windows and macOS need compatible game hosts before
@@ -17,28 +17,28 @@ The launcher lists all installed variants under Game Version.
 
 | Game Version | Linux executable under `port/out/build/` |
 | --- | --- |
-| Base, Base + Extras | `linux-basic-015/normal/diablo3` |
-| Base (Basic) | `linux-basic-015/diablo3` |
-| Update, Update + Extras | `linux-basic-update-015/normal/diablo3` |
-| Update (Basic) | `linux-basic-update-015/diablo3` |
+| Base, Base + Extras | `linux-basic-016/normal/diablo3` |
+| Base (Basic) | `linux-basic-016/diablo3` |
+| Update, Update + Extras | `linux-basic-update-016/normal/diablo3` |
+| Update (Basic) | `linux-basic-update-016/diablo3` |
 
 The panel calls [build_client.py](../../scripts/build_client.py) with
-`--rexglue-015` for both SDK checks and compilation. It asks before downloading
+`--rexglue-016` for both SDK checks and compilation. It asks before downloading
 the SDK pinned in [rexglue.lock.json](../../port/basic/rexglue.lock.json).
-See [Building the game](../../docs/building-the-game.md#linux-builds-with-rexglue-0150)
+See [Building the game](../../docs/building-the-game.md#linux-builds-with-rexglue-0160)
 for command-line examples. Shadow, the shader converter, patched presentation
 effects and the patched profile selector are unavailable with this SDK.
 
 ### Without a checkout
 
 For a packaged install, keep the executable, runtime libraries and generated
-`rexglue-0.15.0` file together beside the launcher, with your files under `game/`.
+`rexglue-0.16.0` file together beside the launcher, with your files under `game/`.
 The marker identifies the compiled variant even when the disc and update share a folder.
 
 A standalone Linux launcher can fetch sources after confirmation. Stable is available
-when the pinned revision contains the 0.15.0 project or a clean release pins itself.
+when the pinned revision contains the 0.16.0 project or a clean release pins itself.
 Development uses the launcher's own clean, pushed commit. If the stable pin predates
-0.15.0, only Development is available. When neither revision is available, build
+0.16.0, only Development is available. When neither revision is available, build
 inside a checkout. See [release pins](../../docs/building-the-launcher.md#releasing-a-new-stable-version).
 
 ## Launch settings (⚙)
@@ -49,8 +49,8 @@ the saved in-game window mode and render scale. Explicit menu choices take prior
 
 Linux uses `$XDG_DATA_HOME` (normally `~/.local/share`), macOS uses Application
 Support, and Windows uses Documents. Default Linux and macOS save directories are
-`souls-of-the-reaper[-update][-development]-normal-015` or
-`souls-of-the-reaper[-update][-development]-basic-015`. Windows uses the same
+`souls-of-the-reaper[-update][-development]-normal-016` or
+`souls-of-the-reaper[-update][-development]-basic-016`. Windows uses the same
 suffixes with `diablo3`. Explicit folder choices override these defaults.
 Game output goes to `launcher-stdio.log` in the selected save folder.
 The launcher keeps its settings in `launcher.json` under Tauri's app config directory.

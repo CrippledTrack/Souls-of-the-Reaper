@@ -96,13 +96,13 @@ pub struct Defaults {
     pub user_data_root_update_development: PathBuf,
 }
 
-/// Match the isolated 0.15.0 folders used by run_linux.py.
+/// Match the isolated 0.16.0 folders used by run_linux.py.
 pub fn default_folders(platform: Platform, base: &Path, user_base: &Path) -> Defaults {
     let name = match platform {
         Platform::Linux | Platform::MacOs => "souls-of-the-reaper",
         Platform::Windows => "diablo3",
     };
-    let folder = |suffix: &str| user_base.join(format!("{name}{suffix}-normal-015"));
+    let folder = |suffix: &str| user_base.join(format!("{name}{suffix}-normal-016"));
     Defaults {
         game_dir: base.join("game"),
         // The title update is an overlay inside the game folder unless a full staged copy exists.
@@ -164,7 +164,7 @@ pub fn folders_for(build: &Build, settings: &Settings, defaults: &Defaults) -> (
     };
     let saves = if build.basic && setting.trim().is_empty() {
         let name = default.file_name().unwrap_or_default().to_string_lossy();
-        default.with_file_name(name.replace("-normal-015", "-basic-015"))
+        default.with_file_name(name.replace("-normal-016", "-basic-016"))
     } else {
         choose(setting, default)
     };
@@ -284,27 +284,27 @@ mod tests {
             (game.as_path(), user.as_path()),
             (
                 Path::new("/repo/game"),
-                Path::new("/data/souls-of-the-reaper-update-normal-015")
+                Path::new("/data/souls-of-the-reaper-update-normal-016")
             )
         );
         let basic = Build { basic: true, ..build(true, false) };
-        assert!(folders_for(&basic, &settings, &defaults).1.ends_with("souls-of-the-reaper-update-basic-015"));
+        assert!(folders_for(&basic, &settings, &defaults).1.ends_with("souls-of-the-reaper-update-basic-016"));
         settings.user_data_root_update = "/own".into();
         assert_eq!(folders_for(&basic, &settings, &defaults).1, PathBuf::from("/own"));
         settings.game_dir = " /custom ".into();
         let (game, user) = folders_for(&build(false, false), &settings, &defaults);
         assert_eq!(
             (game.as_path(), user.as_path()),
-            (Path::new("/custom"), Path::new("/data/souls-of-the-reaper-normal-015"))
+            (Path::new("/custom"), Path::new("/data/souls-of-the-reaper-normal-016"))
         );
         let windows = default_folders(Platform::Windows, Path::new("/r"), Path::new("/Documents"));
         assert!(
-            windows.user_data_root.ends_with("diablo3-normal-015")
-                && windows.user_data_root_update.ends_with("diablo3-update-normal-015")
+            windows.user_data_root.ends_with("diablo3-normal-016")
+                && windows.user_data_root_update.ends_with("diablo3-update-normal-016")
         );
         let support = Path::new("/Users/me/Library/Application Support");
         let mac = default_folders(Platform::MacOs, Path::new("/r"), support);
-        assert_eq!(mac.user_data_root_update, support.join("souls-of-the-reaper-update-normal-015"));
+        assert_eq!(mac.user_data_root_update, support.join("souls-of-the-reaper-update-normal-016"));
     }
 
     #[test]
@@ -318,14 +318,14 @@ mod tests {
             folders_for(&b, &settings, &defaults).1
         };
         assert_eq!(saves(false, false), PathBuf::from("/mine"));
-        assert_eq!(saves(false, true), user.join("souls-of-the-reaper-development-normal-015"), "not the normal folder");
-        assert_eq!(saves(true, true), user.join("souls-of-the-reaper-update-development-normal-015"));
+        assert_eq!(saves(false, true), user.join("souls-of-the-reaper-development-normal-016"), "not the normal folder");
+        assert_eq!(saves(true, true), user.join("souls-of-the-reaper-update-development-normal-016"));
         let chosen = Settings { user_data_root_update_development: " /dev ".into(), ..Settings::default() };
         let mut b = build(true, true);
         b.development = true;
         assert_eq!(folders_for(&b, &chosen, &defaults).1, PathBuf::from("/dev"));
         let windows = default_folders(Platform::Windows, Path::new("C:/r"), Path::new("C:/Docs"));
-        assert!(windows.user_data_root_development.ends_with("diablo3-development-normal-015"));
+        assert!(windows.user_data_root_development.ends_with("diablo3-development-normal-016"));
         fs::remove_dir_all(user).unwrap();
     }
 

@@ -86,8 +86,8 @@ fn main() {
     // revision must demonstrably contain the stock SDK project before we offer it.
     let compatible = (commit == launcher_commit && !dirty)
         || git(&["show", &format!("{commit}:port/basic/CMakeLists.txt")])
-            .is_some_and(|text| text.contains("find_package(rexglue 0.15.0 EXACT"));
-    println!("cargo:rustc-env=SOTR_STABLE_015={}", u8::from(compatible));
+            .is_some_and(|text| text.contains("find_package(rexglue 0.16.0 EXACT"));
+    println!("cargo:rustc-env=SOTR_STABLE_016={}", u8::from(compatible));
     println!("cargo:rustc-env=SOTR_STABLE_TAG={tag}");
     println!("cargo:rustc-env=SOTR_STABLE_COMMIT={commit}");
     tauri_build::build();

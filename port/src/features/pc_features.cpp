@@ -26,7 +26,7 @@
 #endif
 #include "pc_features.h"
 #include "pc_features_logic.h"
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
 #include "pc_startup.h"
 #include <rex/gpu/graphics_system.h>
 #include <rex/hid/input_system.h>
@@ -139,7 +139,7 @@ struct Settings {
   std::filesystem::path path;
 
   Settings() {
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
     auto &gpu = REX_GRAPHICS()->GetSettings();
     active_x = gpu.resolution_scale_x.Get();
     active_y = gpu.resolution_scale_y.Get();
@@ -312,7 +312,7 @@ D3_HOOK(version_format_call) {
 // The Shadow renderer draws at its own resolution (--shadow_render_height), so the
 // render-scale option would do nothing there: it is left out of the menu.
 bool ShadowRendererActive() {
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
   return false;
 #else
   return rex::cvar::GetFlagByName("shadow_renderer_only") == "true";
@@ -548,7 +548,7 @@ GlyphTexture glyph_textures[] = {
 };
 std::atomic<bool> glyph_learned{false};
 std::atomic<bool> glyph_shared{false};
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
 std::atomic<bool> glyph_update_requested{false};
 #endif
 // Set once the slots are known, then read by UpdateButtonGlyphs.
@@ -562,7 +562,7 @@ enum class GlyphStyle { kXbox, kPlayStation, kAuto };
 // The pc_button_glyphs cvar: xbox (default), playstation or auto.
 GlyphStyle ConfiguredGlyphStyle() {
   static const GlyphStyle style = [] {
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
     std::string value = d3::features::Options().button_glyphs.Get();
 #else
     std::string value = rex::cvar::GetFlagByName("pc_button_glyphs");
@@ -585,7 +585,7 @@ GlyphStyle ConfiguredGlyphStyle() {
 // Whether player 1's last-used pad is a PlayStation pad; nothing until a pad
 // (or the keyboard, which counts as Xbox) has been seen.
 std::optional<bool> PlayerOneUsesPlayStationPad() {
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
   auto *input = REX_INPUT();
   if (!input)
     return std::nullopt;
@@ -721,7 +721,7 @@ D3_HOOK(resource_lookup_pair) {
       }
     }
     ctx = saved;
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
     // Defer automatic pad detection until the title is rendering.
     const bool playstation = ConfiguredGlyphStyle() == GlyphStyle::kPlayStation;
 #else
@@ -734,7 +734,7 @@ D3_HOOK(resource_lookup_pair) {
     glyph_base.store(base, std::memory_order_release);
   }
   D3_ORIGINAL(resource_lookup_pair)(ctx, base);
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
   // Pad reads can hold the SDK input mutex while SDL waits for the UI thread.
   // Sample on a guest worker, never on the UI thread or under glyph_mutex.
   if (glyph_update_requested.load(std::memory_order_relaxed) &&
@@ -744,7 +744,7 @@ D3_HOOK(resource_lookup_pair) {
 }
 
 namespace d3::features {
-#ifdef SOULS_REXGLUE_015
+#ifdef SOULS_REXGLUE_016
 void RequestGlyphUpdate() {
   if (glyph_base.load(std::memory_order_acquire) && ConfiguredGlyphStyle() == GlyphStyle::kAuto)
     glyph_update_requested = true;
