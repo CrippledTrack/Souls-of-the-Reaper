@@ -89,7 +89,7 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
             self.assertEqual(Path(cmd[0]), rexglue_basic.SHARED_BUILD / variant / "diablo3")
 
     def test_normal_and_extras_share_pc_host_and_keep_basic_separate(self):
-        args = argparse.Namespace(basic=False, shared_guest=True, rexglue_016=True, plain=False,
+        args = argparse.Namespace(basic=False, shared_guest=True, legacy_sdk=False, plain=False,
                                   game_dir=self.root, state_dir=self.out, probe=False, render_smoke=False)
         (self.root / "update/Default.xex").touch()
         self.out.mkdir()
@@ -135,6 +135,7 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
               patch.object(build_client, "check_free_space"),
               patch.object(build_client, "sdk_installed", return_value=True),
               patch.object(build_client.shutil, "which", side_effect=lambda tool: tool),
+              patch.object(build_client.game_bin, "stage") as publish,
               patch.object(build_client, "run") as run):
             for variants, targets in [
                     ([], ["pc_base", "pc_update"]),
@@ -142,14 +143,16 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
                     (["--variants", "base,update,base-plain,update-plain"],
                      ["pc_base", "pc_update", "game_base", "game_update"])]:
                 run.reset_mock()
+                publish.reset_mock()
                 build_client.main(["--shared-guest", *variants])
+                self.assertEqual(publish.call_count, len(targets))
                 self.assertEqual(run.call_count, 4)
                 command = run.call_args_list[-1].args
                 self.assertEqual(list(command[command.index("--target") + 1:]), targets)
         one, two, configure, compile_both = run.call_args_list
         base, update = sorted([one, two], key=lambda cmd: "--title-update" in cmd.args)
         for command in [base, update]:
-            for arg in ["--basic", "--rexglue-016", "--codegen-only"]:
+            for arg in ["--basic", "--codegen-only"]:
                 self.assertIn(arg, command.args)
         self.assertNotIn("--title-update", base.args)
         self.assertIn("--title-update", update.args)

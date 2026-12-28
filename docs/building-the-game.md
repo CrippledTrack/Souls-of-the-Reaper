@@ -1,14 +1,14 @@
 # Building the game
 
 The game is an AOT recompilation of the Xbox 360 executable. The
-[stock Linux build](#linux-builds-with-rexglue-0160) uses the RexGlue submodule.
+[default Linux build](#linux-builds-with-rexglue-0160) uses the RexGlue submodule.
 The older patched builds use [a separate SDK pin](../port/base/rexglue.lock.json).
 
 1. Extract the disc image into `game/` (verifying `Default.xex`).
 2. Optionally stage Title Update as a small overlay in `game/update/`.
 3. Prepare and install the selected SDK under `tools/` (one-time).
 4. Generate guest code with RexGlue. Older builds also apply hand patches with `scripts/apply_generated_patches.py`.
-5. Compile the game into `port/out/build/<variant>/`.
+5. Compile under `port/out/build/` and stage runtime files under the chosen game folder’s `bin/` directory.
 
 Every step is skipped when its output already exists, so an interrupted build can be resumed with the same command. Budget roughly 15 GiB of disk for a first build with update, and 12+ minutes for the first SDK build and codegen.
 
@@ -65,21 +65,65 @@ Useful flags: `-Backend vulkan` (default is Direct3D 12), `-VulkanPath fsi|host`
 
 ## Linux
 
+### Game installations
+
+After a successful game build, the Python build scripts copy the executable
+and its runtime dependencies into the selected game folder. Repeating a build
+restores missing files even when Ninja skips linking. Code generation alone
+and asset-free probes skip installation. Keep `port/out/build/` for incremental
+compilation. The installed game can run independently of that directory.
+
+| Linux build | Normal and Extras executable in `game/bin/linux-x64/` |
+| --- | --- |
+| Single title | `diablo3-base` or `diablo3-update` |
+| `--shared-guest` | `diablo3-base-shared` or `diablo3-update-shared` |
+| `--native-variants` | `diablo3-native` |
+| `--native-variants --shared-guest` | `diablo3` |
+
+Append `-basic` for Basic and `-shadow` for Shadow. All Linux 0.16 hosts
+in one folder share the libraries beside them. Keep those libraries, the
+`*.rexglue-0.16.0.json` records and Shadow's `xenosrecomp/` together when
+moving the game. The standalone launcher's Development builds use a separate
+`development/` folder. Separate full update folders get their own `bin/`.
+
+The launcher and Linux run script prefer the most recently staged matching
+host and fall back to the build tree. Passing `--native-variants` or
+`--shared-guest` to the run script selects that exact combination and keeps
+its existing save directory convention. Saves stay outside `game/bin/`.
+
+Legacy builds install under `game/bin/<platform>/legacy/<build-name>/`.
+The Linux and Windows run scripts check this location before the build tree.
+The 0.16 launcher ignores legacy binaries.
+
 ### Linux builds with RexGlue 0.16.0
 
-Select the [stock SDK submodule](../third_party/rexglue-sdk) with `--rexglue-016`.
-The launcher always supplies this flag. Its Build panel is currently Linux-only.
-The shared guest prototype selects this SDK automatically. Other command-line builds
-without the flag still use the patched SDK.
-The 0.16.0 hosts use Vulkan and skip Shadow, XenosRecomp, and the patched SDK's
-profile and networking extensions.
+Linux game builds, launches and SDK status checks use the
+[upstream SDK submodule](../third_party/rexglue-sdk) by default. This matches
+the Tauri Build panel. A plain build targets Base with Vulkan, with PC
+features available through `--extra-features` at launch. Shadow,
+native variants and shared compilation remain optional.
+
+For the older patched Linux runtime, pass `--legacy-sdk` to both build
+and run commands. Asset-free diagnostics select that SDK automatically.
 
 The first Linux build initializes `third_party/rexglue-sdk` and its nested
 dependencies automatically. To fetch them ahead of time, run
 `git submodule update --init --recursive -- third_party/rexglue-sdk`.
-The build uses `port/out/sdk-016-submodule` for CMake and installs the SDK in
-`tools/rex016-install`. Existing installs at the pinned revision remain valid.
-The old `tools/rexglue-sdk-016` checkout can stay in place.
+The build copies tracked files from the SDK and its nested dependencies to
+`port/out/sdk-016-patched/source`. It applies [the 0.16 patches](../patches/rexglue-016)
+there in filename order, builds in `port/out/sdk-016-patched/build` and installs
+in `tools/rex016-install`. The submodule stays clean. To add a patch, use paths
+relative to the SDK root with `a/` and `b/` prefixes. An incompatible patch
+stops the build before installation and reports its filename.
+
+The launcher and `build_client.py` check the revision and SHA-256 of every patch.
+Adding, changing or removing a patch marks an existing install stale. With
+`build_linux.py`, pass `--build-sdk` to refresh it. External SDK prefixes
+are trusted as supplied and must provide their own patches.
+
+For character names, use the D-pad or left stick to highlight a key and A to
+select it. B deletes, X inserts a space, Y toggles caps, Start accepts and Back
+cancels. You can also click keys or type in the text field and press Enter.
 
 When building the SDK, the scripts stop if the checkout has local edits.
 For a development SDK, supply `--sdk-prefix /path/to/installed/sdk`. The SDK
@@ -91,7 +135,7 @@ Git builds read the SDK revision from the parent repository's index, even
 before submodule initialization. When upgrading, stage the new submodule
 revision and update [the fallback lock](../port/basic/rexglue.lock.json)
 for source archives and launcher detection without Python. CI checks that
-the two agree. Shadow continues to use its separate patched checkout.
+the two agree. The legacy Shadow build still uses the patched checkout.
 
 Default save directories now end in `-normal-016` or `-basic-016`. To continue
 an existing character, copy the corresponding 0.15 user directory to the new
@@ -104,9 +148,9 @@ Build both versions from staged game files. On a first build add
 `--variants base` for the disc alone.
 
 ```sh
-python3 scripts/build_client.py --rexglue-016 --variants base,update
-python3 scripts/run_linux.py --rexglue-016
-python3 scripts/run_linux.py --rexglue-016 --extra-features
+python3 scripts/build_client.py --variants base,update
+python3 scripts/run_linux.py
+python3 scripts/run_linux.py --extra-features
 ```
 
 Add `--title-update usa` to either run command for the update. Normal and Extras
@@ -117,10 +161,62 @@ options before the SDK creates the window and graphics driver. To choose button
 art, pass `--pc.button_glyphs=xbox`, `playstation` or `auto` with Extras.
 
 For a baseline without the PC hooks, add `--basic` to the build command and
-run `python3 scripts/run_linux.py --basic`. The basic executables live in
-`port/out/build/linux-basic-016` and `port/out/build/linux-basic-update-016`.
-Each folder's `normal/` subdirectory contains the corresponding PC host.
+run `python3 scripts/run_linux.py --basic`. The separate Basic hosts are
+`game/bin/linux-x64/diablo3-base-basic` and `game/bin/linux-x64/diablo3-update-basic`.
 Both hosts reuse the generated guest objects. Basic has separate user data.
+
+#### Experimental Shadow renderer on Linux
+
+In the [Tauri launcher](../launcher/tauri/README.md#shadow-renderer-on-linux),
+enable **Optional PC features** and **Shadow renderer (experimental)** in
+the Build panel, then select **Shadow** under **Renderer**. Shadow requires
+a Vulkan 1.3 driver, Vulkan loader and development headers for Vulkan, X11 and
+Wayland. The SDK submodule also supplies Vulkan headers. With game data staged,
+run the following commands from the repository root.
+
+```sh
+python3 scripts/build_client.py --shadow --variants base,update
+python3 scripts/run_linux.py --shadow
+python3 scripts/run_linux.py --shadow --title-update usa --extra-features
+```
+
+Use `--variants update` or `--variants base` to build just one. Each
+Shadow host reuses the generated guest objects of its corresponding
+single-title build and the Normal user directory for that title. Use
+`--state-dir` for isolated saves. The build stages XenosRecomp beside the
+executable. The first launch converts shaders into `shader_cache` under the
+user directory. The window can stay dark briefly during conversion.
+
+- `--shadow` presents in the game window. RexGlue's null GPU driver still
+  processes guest commands. Shadow handles drawing and presentation.
+- `--shadow-side-by-side` runs stock Vulkan in the game window and Shadow in
+  a second window. F9 saves only Shadow's output in `shadow_compare`.
+- Add `--shadow.render_height=1080` to override the render height or
+  `--hid.mnk_mode=true` for keyboard and mouse controller emulation.
+  Extras uses the saved render scale unless overridden.
+
+For **one Shadow executable with shared Base and Update functions**, use
+the same flags when building and running. The SDK selects the guest image
+from the executable digest. The second launch below runs Update with Extras.
+
+```sh
+python3 scripts/build_client.py --shadow --native-variants --shared-guest
+python3 scripts/run_linux.py --shadow --native-variants --shared-guest
+python3 scripts/run_linux.py --shadow --native-variants --shared-guest --title-update usa --extra-features
+```
+
+| Flags alongside `--shadow` | Output under `game/bin/linux-x64/` |
+| --- | --- |
+| `--native-variants --shared-guest` | `diablo3-shadow` |
+| `--native-variants` | `diablo3-native-shadow` |
+| `--shared-guest` | `diablo3-{base,update}-shared-shadow` |
+
+All three modes require both titles. Each uses the corresponding Normal
+build's default save directories, still separate for Base and Update.
+Replace `--shadow` with `--shadow-side-by-side` at launch to compare output.
+Shadow is available on Linux for Normal and Extras. The
+[renderer notes](../experiments/gpu-layer/RENDERING.md) also describe the
+legacy implementation and its older option names.
 
 #### Linux audio with RexGlue 0.16.0
 
@@ -162,7 +258,7 @@ python3 scripts/run_linux.py --basic --native-variants
 python3 scripts/run_linux.py --basic --native-variants --title-update usa
 ```
 
-Both commands run `port/out/build/linux-native-016/diablo3`. The run script
+Both commands run `game/bin/linux-x64/diablo3-native-basic`. The run script
 selects the game entry and update mount. RexGlue then checks the executable's
 section digest and logs the selected variant. Each release has a separate
 default user data directory. For a separately staged update folder, also pass
@@ -180,7 +276,7 @@ python3 scripts/run_linux.py --basic --native-variants --shared-guest
 python3 scripts/run_linux.py --basic --native-variants --shared-guest --title-update usa
 ```
 
-The combined executable lives at `port/out/build/linux-native-shared-016/diablo3`.
+The combined executable lives at `game/bin/linux-x64/diablo3-basic`.
 RexGlue generates both variants in one invocation. Matching runs alongside
 compilation of the image metadata. Named functions stay private to each
 release. When RexGlue attaches a title, the shared functions use that title's
@@ -199,7 +295,7 @@ python3 scripts/run_linux.py --native-variants --shared-guest --extra-features
 python3 scripts/run_linux.py --native-variants --shared-guest --extra-features --title-update usa
 ```
 
-The PC executable is `port/out/build/linux-native-shared-016/normal/diablo3`.
+The PC executable is `game/bin/linux-x64/diablo3`.
 To also link Basic in the same build, add
 `--variants base,update,base-plain,update-plain` to the build command.
 Both hosts reuse the same guest objects. The PC hooks compile once against
@@ -207,11 +303,11 @@ RexGlue's named functions and addresses. Each release keeps its own code
 signatures and structure offsets. Normal leaves Extras disabled and forwards
 the hooks to the selected release's originals. To compile both guest trees
 independently in one PC host, omit `--shared-guest` from the build and launch
-commands. That executable lives in `port/out/build/linux-native-016/normal/`.
+commands. That executable lives in `game/bin/linux-x64/diablo3-native`.
 
 On Linux the Tauri launcher offers **Include Base in the same executable**
 under **Title Update**. It uses the shared native build and can also discover
-separate builds. Shadow remains separate. Apple Silicon testing on 0.16.0 is pending.
+separate builds. The Renderer row appears when Shadow is installed. Apple Silicon testing on 0.16.0 is pending.
 
 #### Apple Silicon Basic benchmark
 
@@ -226,7 +322,7 @@ python3 scripts/build_client.py --basic --native-variants --shared-guest \
 ```
 
 Apple Clang and the Apple linker use a Mach-O alias list for shared functions.
-The executable goes in `port/out/build/macos-arm64-native-shared-016/`.
+The executable goes in `game/bin/macos-arm64/diablo3-basic`.
 For a clean benchmark, use a fresh source tree with no generated files or
 build outputs. Keep the game and SDK outside that tree and pass their paths
 with `--game-dir` and `--sdk-prefix`. The `--regenerate` flag alone reruns
@@ -268,13 +364,14 @@ The first build creates a separate object cache under
 Both executables contain the shared code, so the saving is in compilation work.
 The `base/` and `update/` directories contain Basic, with the PC executables
 in their respective `normal/` subdirectories. Shared builds use separate default
-user data directories from standard builds. Shadow remains disabled. Omit
+user data directories from standard builds. Add `--shadow` for the optional
+[Shadow host](#experimental-shadow-renderer-on-linux). Omit
 `--shared-guest` for standard builds or to build a single title.
 
 #### Incremental Base and Update builds
 
 Run the same command again after edits. To build all four executables in one pass, use
-`python3 scripts/build_client.py --rexglue-016 --variants base,update,base-plain,update-plain`.
+`python3 scripts/build_client.py --variants base,update,base-plain,update-plain`.
 Leave out any variants you do not need. Extras is a runtime option of the Normal executable.
 
 The first build compiles the translated guest code once per title. Base and Update
@@ -304,26 +401,33 @@ Guest cache drives are temporary.
 
 Use `--cmake /path/to/cmake` if CMake is not on `PATH`. The CPU baseline is x86-64-v2.
 
-`python3 scripts/build_client.py --print-sdk-status` reports whether the SDK is `missing`, `stale` or `current`. After a build the SDK install folder holds `.sotr-sdk.json` (pinned commit and a hash of the patch folders for this host); when either changes, the SDK counts as `stale` and the next build rebuilds it. An SDK reused with `--sdk-prefix` is trusted as given. For the launcher SDK, use `python3 scripts/build_client.py --rexglue-016 --print-sdk-status` instead.
+Run `python3 scripts/build_client.py --print-sdk-status` to check the default
+SDK install. Add `--shadow` to include XenosRecomp or `--legacy-sdk` to
+inspect the patched SDK and its converter.
 
-### One command (from the disc image)
+### Legacy Linux builds
+
+The following examples use the older SDK and its patched code generation.
+For standard Linux builds follow the [0.16.0 instructions](#linux-builds-with-rexglue-0160).
+
+#### One command (from the disc image)
 
 ```sh
-python3 scripts/build_client.py --iso /path/to/disc.iso \
+python3 scripts/build_client.py --legacy-sdk --iso /path/to/disc.iso \
   [--title-update /path/to/title-update] \
   [--variants base,update,base-plain,update-plain]
 ```
 
-### Step by step
+#### Step by step
 
 ```sh
 # Optional: extract the disc (existing files are verified)
 python3 scripts/extract_disc.py /path/to/disc.iso game
 
 # Clone the pinned SDK, patch/build/install it, run codegen and compile
-python3 scripts/build_linux.py --build-sdk
+python3 scripts/build_linux.py --legacy-sdk --build-sdk
 
-python3 scripts/run_linux.py
+python3 scripts/run_linux.py --legacy-sdk
 ```
 
 - Use `--game-dir /path/to/extracted/disc` to point at a disc extracted elsewhere.
@@ -335,7 +439,7 @@ Output: `port/out/build/linux-amd64-relwithdebinfo/diablo3`. Saves, logs and cac
 
 More run options, diagnostics and input notes are in the [Linux integration notes](../port/base/README.md).
 
-## Build outputs and variants
+## Patched SDK outputs and variants
 
 | Variant | Directory under `port/out/build/` |
 | --- | --- |
@@ -346,7 +450,7 @@ More run options, diagnostics and input notes are in the [Linux integration note
 
 `<platform>` is `win` or `linux`. Normal builds contain the optional [PC features](../port/extra-features.md); they are switched on at launch with `--extra_features` (`-ExtraFeatures` in `run_windows.ps1`).
 
-## Build speed
+## Patched SDK build speed
 
 `build_client.py` reports its steps one after another, but starts work that does not depend on the step before it early: the SDK and the shader converter are fetched and built while the disc is extracted and the update applied, and the second game version's generated sources are written while the first one compiles. Each early task's output is held back until its own step, so the log (and the launcher's progress) still reads in order; cancelling the build stops them too. Other time savers: SDK submodules are fetched at their pinned commits only (`--depth 1`, eight at a time), `patches/common/rexglue-discover-index.patch` speeds up codegen's Discover phase, the generated `*_register.cpp` is rewritten into a loop over the function table (`scripts/apply_generated_patches.py`), and Linux links the game with `lld` when `ld.lld` is installed.
 

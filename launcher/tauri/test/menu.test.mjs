@@ -171,3 +171,64 @@ test('Button Icons is left out for extras builds from releases before it', async
   await tick();
   assert.equal(calls.find(c => c.command === 'launch_game').args.options.glyphs, 'xbox');
 });
+
+test('Keyboard navigation, remap capture and reset survive Svelte view changes', async () => {
+  const { doc, row, click } = tauriPage();
+  const press = async key => {
+    doc.activeElement.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key, bubbles: true }));
+    await tick();
+  };
+  assert.equal(doc.activeElement, row('Game Version').row);
+  await press('ArrowRight');
+  assert.equal(row('Game Version').value, 'Update + Extras');
+  row('Remap Controls ›').row.focus();
+  await press('Enter');
+  assert.equal(doc.activeElement, row('‹ Back').row);
+  click(row('Move Up').row);
+  assert.equal(row('Move Up').value, 'Press a key…');
+  await press('q');
+  assert.equal(row('Move Up').value, 'Q');
+  click(row('Move Up').row);
+  await press('Escape');
+  assert.equal(row('Move Up').value, 'Q');
+  click(row('Reset to Default').row);
+  assert.equal(row('Move Up').value, 'W');
+  click(row('‹ Back').row);
+  assert.equal(doc.activeElement, row('Remap Controls ›').row);
+});
+
+test('Linux selects Shadow and comparison per available host, keeping stock as default', async () => {
+  const dual = { ...BUILDS[1], shadowExecutable: '/r/shadow/diablo3' };
+  const p = tauriPage({ builds: [dual, BUILDS[0]] });
+  assert.equal(p.row('Renderer').value, 'Vulkan');
+  p.next('Renderer');
+  assert.equal(p.row('Renderer').value, 'Shadow');
+  assert.equal(p.row('Render Path'), undefined);
+  p.next('Game Version');
+  assert.equal(p.row('Renderer'), undefined);
+  assert.ok(p.row('Render Path'));
+  p.next('Game Version');
+  assert.equal(p.row('Renderer').value, 'Shadow');
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  const { options, settings } = p.calls.find(c => c.command === 'launch_game').args;
+  assert.equal(options.backend, 'shadow');
+  assert.equal(options.build, dual.id);
+  const restored = tauriPage({ builds: [dual], saved: settings.uiState });
+  assert.equal(restored.row('Renderer').value, 'Shadow');
+  restored.next('Renderer');
+  assert.equal(restored.row('Renderer').value, 'Side by side');
+  assert.ok(restored.row('Render Path'));
+  restored.click(restored.doc.getElementById('playBtn'));
+  await tick();
+  assert.equal(restored.calls.find(c => c.command === 'launch_game').args.options.backend, 'compare');
+});
+
+test('A Shadow-only host offers Shadow and comparison without a stock executable', () => {
+  const p = tauriPage({ builds: [{ ...BUILDS[0], shadowExecutable: BUILDS[0].executable }] });
+  assert.equal(p.row('Renderer').value, 'Shadow');
+  p.next('Renderer');
+  assert.equal(p.row('Renderer').value, 'Side by side');
+  p.next('Renderer');
+  assert.equal(p.row('Renderer').value, 'Shadow');
+});

@@ -2,6 +2,8 @@
 
 mod platform;
 mod builds;
+mod staged;
+pub use staged::prefer_staged;
 mod settings;
 mod build_request;
 mod args;

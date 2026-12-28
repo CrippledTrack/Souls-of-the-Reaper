@@ -1,0 +1,88 @@
+<script lang="ts">
+  import { uiState } from '../js/state.js';
+  import type { Build, Context } from '../js/types';
+
+  let { ctx, openBuild }: { ctx: Context; openBuild: () => void } = $props();
+  let panel: HTMLElement;
+  let opened = $state(false);
+  let driver = $state('');
+  let builds = $state.raw<Build[]>([]);
+  const folders = ['gameDir', 'userDataRoot', 'userDataRootUpdate', 'userDataRootDevelopment', 'userDataRootUpdateDevelopment'];
+  const fields = [...folders, 'vulkanDevice'];
+  const field = (id: string) => panel.querySelector<HTMLInputElement>('#' + id)!;
+
+  export function showBuilds(found: Build[]) {
+    builds = ctx.caps.builds = found;
+    ctx.render();
+  }
+
+  export function hide() { opened = false; }
+
+  export function toggle() {
+    if (opened) return hide();
+    const basic = ctx.rules.curBuild()?.basic;
+    for (const key of fields) {
+      const input = field(key);
+      const value = ctx.settings[key] ?? '';
+      input.value = key === 'vulkanDevice' && Number(value) < 0 ? '' : String(value);
+      const fallback = ctx.caps.defaults[key] ?? '';
+      input.placeholder = basic && key.startsWith('userDataRoot')
+        ? fallback.replace(/-normal-016$/, '-basic-016') : fallback;
+    }
+    driver = ctx.settings.videoDriver ?? '';
+    opened = true;
+  }
+
+  async function save() {
+    const settings = { ...ctx.settings, videoDriver: driver, uiState: uiState(ctx.state, ctx.rules) };
+    for (const key of fields) {
+      const value = field(key).value.trim();
+      settings[key] = key === 'vulkanDevice' ? (value === '' ? -1 : Number(value)) : value;
+    }
+    try {
+      const found = await ctx.host.invoke('save_settings', { settings });
+      Object.assign(ctx.settings, settings);
+      if (Array.isArray(found)) showBuilds(found);
+      hide();
+      ctx.render();
+      ctx.showStatus(ctx.t('status.saved'));
+    } catch (error) { ctx.showStatus(ctx.describe(error)); }
+  }
+  const t = $derived(ctx.t);
+</script>
+
+<div id="setup" class="panel" bind:this={panel} hidden={!opened} aria-label={t('settings.title')}>
+  <h2>{t('settings.title')}</h2>
+  <label><span>{t('settings.gameDir')}</span><input id="gameDir" type="text" spellcheck="false"></label>
+  <label><span>{t('settings.saveDir')}</span><input id="userDataRoot" type="text" spellcheck="false"></label>
+  <label><span>{t('settings.updateSaveDir')}</span><input id="userDataRootUpdate" type="text" spellcheck="false"></label>
+  <label id="deviceLabel" hidden={!ctx.caps.backends?.includes('vulkan')}><span>{t('settings.vulkanDevice')}</span><input id="vulkanDevice" type="number" min="0" max="32"></label>
+  <div id="videoLabel" hidden={ctx.caps.platform !== 'linux'} class="field">
+    <span>{t('settings.displayServer')}</span>
+    <input id="videoDriver" type="hidden" value={driver}>
+    <span class="seg" role="radiogroup" aria-label={t('settings.displayServer')}>
+      {#each ['', 'wayland', 'x11'] as option}
+        <button type="button" role="radio" aria-checked={driver === option}
+          class={{ on: driver === option }} onclick={() => driver = option} data-video={option}>
+          {option === 'wayland' ? 'Wayland' : option === 'x11' ? 'X11' : t('value.auto')}
+        </button>
+      {/each}
+    </span>
+  </div>
+  <fieldset id="developmentBox" hidden={!(ctx.caps.standalone && (ctx.caps.canBuildDevelopment || builds.some(b => b.development)))}><legend>{t('settings.development')}</legend>
+    <p>{t('settings.development.note')}</p>
+    <label><span>{t('settings.saveDir.development')}</span><input id="userDataRootDevelopment" type="text" spellcheck="false"></label>
+    <label><span>{t('settings.updateSaveDir.development')}</span><input id="userDataRootUpdateDevelopment" type="text" spellcheck="false"></label>
+  </fieldset>
+  <div class="field"><span>{t('settings.buildsFound')}</span><pre id="buildList">{builds.length ? builds.map(b => [
+    b.executable !== b.shadowExecutable && b.label + ': ' + b.executable,
+    b.shadowExecutable && b.label + ' (Shadow): ' + b.shadowExecutable,
+  ].filter(Boolean).join('\n')).join('\n') : ctx.t('settings.buildsFound.none')}</pre></div>
+  <p>{t('settings.help')}</p>
+  <p id="launcherVersion">{ctx.caps.version ? ctx.t('settings.version', { version: ctx.caps.version.label + ' · ReXGlue 0.16.0' }) : ''}</p>
+  <div class="acts">
+    <button id="openBuild" type="button" hidden={!ctx.caps.canBuild} onclick={openBuild}>{t('settings.openBuild')}</button>
+    <button id="cancelSetup" onclick={hide} type="button">{t('common.cancel')}</button>
+    <button id="saveSetup" onclick={save} type="button">{t('common.save')}</button>
+  </div>
+</div>

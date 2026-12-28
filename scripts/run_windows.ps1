@@ -53,6 +53,10 @@ if ($TitleUpdate) {
     }
 }
 $buildDir = Join-Path $root "port\out\build\$buildName"
+$staged = Join-Path $GameDir "bin\windows-x64\legacy\$buildName"
+if (Test-Path -LiteralPath (Join-Path $staged 'diablo3.exe') -PathType Leaf) {
+    $buildDir = (Resolve-Path -LiteralPath $staged).Path
+}
 $exe = Join-Path $buildDir 'diablo3.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
     $tuArg = if ($TitleUpdate) { " --title-update $TitleUpdate" } else { '' }

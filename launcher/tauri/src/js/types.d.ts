@@ -1,7 +1,4 @@
-// Types shared by the page modules (checked by `tsc` through // @ts-check; the
-// page itself runs the plain .js files). The host side of each type is named
-// beside it; keep the two in step.
-
+// Shared Svelte and JavaScript types. Keep these in sync with the Rust host.
 import type en from '../locales/en.js';
 
 /** Every message key, from the English locale (the source of truth). */
@@ -31,6 +28,7 @@ export interface Build {
   basic?: boolean;
   glyphs?: boolean;
   executable: string;
+  shadowExecutable?: string | null;
   gameDir?: string | null;
 }
 
@@ -105,6 +103,8 @@ export interface UiState {
   vsyncMode: number;
   /** Windows renderer: 0 D3D12, 1 Vulkan. */
   backend: number;
+  /** Linux renderer: 0 Vulkan, 1 Shadow, 2 side by side. */
+  linuxRenderer: number;
   /** Selected Build id. */
   build: string | null;
 }
@@ -152,6 +152,7 @@ export interface Tool {
 export interface ToolReport {
   tools: Tool[];
   sdk: Component;
+  converter?: Component | null;
   sources?: { repository: string; commit: string } | null;
   warnings?: HostText[];
   ready: boolean;
@@ -172,6 +173,7 @@ export interface BuildRequest {
   titleUpdate: string;
   cmake: string;
   variants: string[];
+  shadow?: boolean;
   downloadSdk: boolean;
   downloadSources: boolean;
   /** Standalone launchers: "stable" or "development". */
@@ -180,7 +182,7 @@ export interface BuildRequest {
 
 /** Tauri commands (Rust: commands/*) with their arguments and results. */
 export interface Commands {
-  save_settings: { args: { settings: Settings }; result: void };
+  save_settings: { args: { settings: Settings }; result: Build[] };
   launch_game: { args: { settings: Settings; options: LaunchConfig }; result: void };
   start_build: { args: { settings: Settings; request: BuildRequest }; result: Build[] };
   check_build_tools: { args: { cmake: string; channel: string }; result: ToolReport | null };
@@ -199,7 +201,7 @@ export interface Commands {
 
 export interface Host {
   invoke<K extends keyof Commands>(command: K, args?: Commands[K]['args']): Promise<Commands[K]['result']>;
-  listen(event: string, handler: (event: { payload: string }) => void): unknown;
+  listen(event: string, handler: (event: { payload: string }) => void): Promise<() => void>;
 }
 
 /** Rules derived from the caps and the menu state (state.js createRules). */
@@ -212,6 +214,7 @@ export interface Rules {
   /** The Vulkan rows apply (always on Linux and macOS). */
   vk(): boolean;
   curBuild(): Build | null;
+  linuxRenderer(): number;
   extras(): boolean;
   /** The selected build offers Button Icons. */
   glyphs(): boolean;
@@ -228,14 +231,14 @@ export interface Profile {
 /** profiles.js */
 export interface ProfilesView {
   follow(buildId: string | null): void;
-  render(): void;
   list(): Profile[];
+  note(): string;
+  save(id: string, name: string): Promise<void>;
+  remove(profile: Profile): Promise<void>;
 }
 
-/** Shared by the page modules; built once by main.js start(). */
+/** Shared by the page modules; created by App.svelte. */
 export interface Context {
-  win: Window & typeof globalThis;
-  doc: Document;
   caps: Caps;
   settings: Settings;
   state: MenuState;
@@ -247,8 +250,6 @@ export interface Context {
   /** Text for a host message, error or plain string, in the current language. */
   describe(value: unknown): string;
   showStatus(text: string): void;
-  /** Runs `fn` now and whenever the launcher's language changes. */
-  onLanguage(fn: () => void): void;
   /** Redraws the menu (main or remap view) and the language button. */
   render(): void;
 }

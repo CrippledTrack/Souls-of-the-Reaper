@@ -8,7 +8,7 @@ through the launcher are pending. The Iced prototype is deferred.
 
 ### Requirements
 
-- [Rust](https://rustup.rs/) (stable) and Node.js with npm
+- [Rust](https://rustup.rs/) (stable) and Node.js 22.13+ (22 LTS) or 24+ with npm
 - Windows: MSVC build tools (Visual Studio 2022 C++ workload) and the WebView2 runtime (already present on Windows 10/11 with Edge)
 - Linux: GTK 3 and WebKitGTK 4.1 development packages, e.g.
   - Debian/Ubuntu: `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev build-essential libssl-dev libayatana-appindicator3-dev librsvg2-dev`
@@ -23,7 +23,8 @@ The commands are the same on every platform:
 ```sh
 cd launcher/tauri
 npm ci
-npm run dev       # debug build, opens the launcher
+npm run dev       # opens Tauri with the Vite development server
+npm run dev:web   # browser-only preview with sample data
 npm run build     # Release build, no installer bundle
 ```
 
@@ -38,11 +39,11 @@ On macOS the output is a bare executable, not a `.app` bundle, and it is not sig
 quarantined by Gatekeeper; clear that once with `xattr -d com.apple.quarantine sotr-launcher` (or
 right-click > Open).
 
-`npm run icons` (run automatically) generates the icons; they and `target/` are git-ignored. The page itself is served as-is from `src/`.
+`npm run icons` (run automatically) generates the icons; they and `target/` are git-ignored. Vite serves the Svelte frontend during development. Release builds compile it into `web-dist/` and embed it in the executable.
 
 ### Where to run it
 
-- **Linux checkout** — run the launcher inside the checkout. The Build panel uses [build_client.py](../scripts/build_client.py) with `--rexglue-016`. Install Python, Git, CMake 3.25+, Ninja and Clang as described in [Building the game](building-the-game.md).
+- **Linux checkout** — run the launcher inside the checkout. The Build panel uses [build_client.py](../scripts/build_client.py) with the default RexGlue 0.16.0 SDK. Install Python, Git, CMake 3.25+, Ninja and Clang as described in [Building the game](building-the-game.md).
 - **Standalone Linux** — see [Without a checkout](../launcher/tauri/README.md#without-a-checkout) for source selection. Set `SOTR_REPO` when building if `origin` is not the canonical repository.
 - **Packaged game** — keep the generated `rexglue-0.16.0` file and runtime libraries beside the game executable and launcher.
 
@@ -53,7 +54,7 @@ and [Localization](../launcher/tauri/README.md#localization).
 ### Checks
 
 ```sh
-npm test                                          # tsc type check, then the page tests (jsdom)
+npm test                                          # Svelte, TypeScript and jsdom tests
 cargo test --manifest-path src-tauri/Cargo.toml   # discovery, validation, arguments, message keys
 ```
 

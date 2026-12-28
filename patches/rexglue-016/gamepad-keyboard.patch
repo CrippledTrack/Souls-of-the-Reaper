@@ -1,0 +1,403 @@
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -267,6 +267,9 @@
+    * @return The text ParseInputSource reads back, or empty when the source names nothing.
+    */
+   [[nodiscard]] virtual std::string InputSourceToString(const InputSource& source) const = 0;
++
++  /** Physical controller snapshot for modal UI while title input is blocked. */
++  [[nodiscard]] virtual PadState GetDialogPad() { return {}; }
+ };
+ 
+ }  // namespace rex::hid
+--- a/src/hid/input_system.h
++++ b/src/hid/input_system.h
+@@ -41,6 +41,7 @@
+   [[nodiscard]] Result<rex::hid::PadInfo> GetPadInfo(u32 user) override;
+   [[nodiscard]] ScopeGuard OnConnectionChange(
+       MoveOnlyFunction<void(u32 user, bool connected)> fn) override;
++  PadState GetDialogPad() override;
+   void AcquireUIBlock() override;
+   void ReleaseUIBlock() override;
+   bool IsKeyDown(VirtualKey key) const override;
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -413,6 +413,25 @@
+   }
+   state.Fire(events);
+   return result;
++}
++
++PadState InputSystem::GetDialogPad() {
++  State& state = *state_;
++  std::lock_guard lock(state.mutex);
++  PadState merged{};
++  if (!state.started || (!state.focused.load() && !GetSettings().background_input.Get())) {
++    return merged;
++  }
++  // Don't consume title presses or translate typing into controller shortcuts.
++  for (const auto& device : state.devices) {
++    const auto& key = device.key;
++    if (key.source != state.keyboard_mouse_source) {
++      if (auto pad = state.sources[key.source]->GetDeviceState(key.id)) {
++        detail::MergeInto(merged, *pad);
++      }
++    }
++  }
++  return merged;
+ }
+ 
+ Result<u16> InputSystem::TakePadPresses(u32 user) {
+--- a/src/ui/prompt.h
++++ b/src/ui/prompt.h
+@@ -19,6 +19,10 @@
+ #include <rex/ui/ui_system.h>
+ #include <rex/ui/dialog.h>
+ #include <rex/utility.h>
++
++namespace rex::hid {
++class IInputSystem;
++}
+ 
+ namespace rex::ui {
+ 
+@@ -60,7 +64,7 @@
+ 
+ class PromptDialog final : public DialogBase {
+  public:
+-  PromptDialog(PromptConfig config, PromptDone done);
++  PromptDialog(PromptConfig config, PromptDone done, hid::IInputSystem* input = nullptr);
+   ~PromptDialog() override;
+ 
+   void Choose(u32 button, std::string text);
+@@ -72,6 +76,24 @@
+   void Complete(PromptResult result);
+   void DrawButtons();
+   void DrawInput();
++  void Finish(bool cancel);
++  void ReleaseTextFocus();
++  void Type(char c);
++  void Delete();
++  char KeyCharacter(int row, int column) const;
++  bool Press(int row, int column);
++  void Move(int rows, int columns);
++  bool PollGamepad();
++  bool DrawKeys();
++
++  hid::IInputSystem* input_;
++  bool text_active_ = false;
++  bool armed_ = false;
++  bool caps_ = false;
++  u16 held_ = 0;
++  double repeat_at_ = 0;
++  int row_ = 1;
++  int column_ = 0;
+ 
+   PromptConfig config_;
+   PromptDone done_;
+--- a/src/ui/ui_system.cpp
++++ b/src/ui/ui_system.cpp
+@@ -628,7 +628,7 @@
+           State& inner = *state_;
+           --inner.prompt_count;
+           inner.SyncOverlayBlock();
+-        })));
++        }), st.input));
+   });
+ }
+ 
+--- a/src/ui/prompt.cpp
++++ b/src/ui/prompt.cpp
+@@ -1,8 +1,14 @@
+ #include "ui/prompt.h"
+ 
++#include <cmath>
++#include <cstdio>
++#include <cstring>
+ #include <format>
+ 
+ #include <imgui.h>
++#include <imgui_internal.h>
++
++#include <rex/hid/input_system.h>
+ 
+ #include <rex/string/text.h>
+ 
+@@ -10,12 +16,28 @@
+ 
+ namespace {
+ 
++static constexpr int kColumns = 10;
++static constexpr int kCharacterRows = 4;
++static constexpr const char* kRows[kCharacterRows] = {"1234567890", "qwertyuiop", "asdfghjkl'",
++                                                      "zxcvbnm-._"};
++// The bottom row: five keys, two columns wide each.
++enum Action { kCaps, kSpace, kDelete, kDone, kCancel, kActionCount };
++static constexpr const char* kActionLabels[kActionCount] = {"Caps", "Space", "Delete", "Done",
++                                                            "Cancel"};
++
++constexpr char kControls[] = "A type   B delete   X space   Y caps   Start done   Back cancel";
++
++float KeySize() {
++  const float gaps = (kColumns - 1) * ImGui::GetStyle().ItemSpacing.x;
++  return std::ceil((ImGui::CalcTextSize(kControls).x - gaps) / kColumns);
++}
++
+ constexpr u32 kDefaultTextCapacity = 1024;
+ 
+ }  // namespace
+ 
+-PromptDialog::PromptDialog(PromptConfig config, PromptDone done)
+-    : config_(std::move(config)), done_(std::move(done)) {
++PromptDialog::PromptDialog(PromptConfig config, PromptDone done, hid::IInputSystem* input)
++    : input_(input), config_(std::move(config)), done_(std::move(done)) {
+   if (config_.title.empty()) {
+     if (config_.text_input && !config_.body.empty()) {
+       config_.title = std::move(config_.body);
+@@ -25,7 +47,6 @@
+     }
+   }
+   if (config_.text_input) {
+-    buttons_ = {"OK", "Cancel"};
+     buffer_.assign((config_.max_length != 0 ? config_.max_length : kDefaultTextCapacity) + 1, '\0');
+     string::CopyTruncating(buffer_.data(), config_.default_text, buffer_.size());
+   } else {
+@@ -64,24 +85,195 @@
+   }
+ }
+ 
+-void PromptDialog::DrawInput() {
+-  const bool entered = ImGui::InputText("##body", buffer_.data(), buffer_.size(),
+-                                        ImGuiInputTextFlags_EnterReturnsTrue);
+-  bool accepted = entered;
+-  if (ImGui::Button("OK")) {
+-    accepted = true;
+-  }
+-  ImGui::SameLine();
+-  if (ImGui::Button("Cancel")) {
+-    ImGui::CloseCurrentPopup();
++// Closes the dialog with the typed text, or as cancelled.
++void PromptDialog::Finish(bool cancel) {
++  ImGui::CloseCurrentPopup();
++  if (cancel) {
+     Complete({});
+     closing_ = true;
++  } else {
++    Choose(0, GetText());
++  }
++}
++
++// The text box keeps its own copy while it has keyboard focus; drop focus so a
++// change from the grid shows (a click puts the caret back).
++void PromptDialog::ReleaseTextFocus() {
++  if (text_active_) {
++    ImGui::ClearActiveID();
++    text_active_ = false;
++  }
++}
++
++void PromptDialog::Type(char c) {
++  ReleaseTextFocus();
++  const size_t length = std::strlen(buffer_.data());
++  if (length + 1 < buffer_.size()) {
++    buffer_[length] = c;
++    buffer_[length + 1] = '\0';
++  }
++}
++
++void PromptDialog::Delete() {
++  ReleaseTextFocus();
++  size_t length = std::strlen(buffer_.data());
++  // One whole UTF-8 character: its continuation bytes, then its lead byte.
++  while (length && (static_cast<unsigned char>(buffer_[length - 1]) & 0xC0) == 0x80) {
++    buffer_[--length] = '\0';
++  }
++  if (length) {
++    buffer_[length - 1] = '\0';
++  }
++}
++
++char PromptDialog::KeyCharacter(int row, int column) const {
++  const char c = kRows[row][column];
++  return caps_ && c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
++}
++
++// Presses the key at (row, column). True when that closed the dialog.
++bool PromptDialog::Press(int row, int column) {
++  if (row < kCharacterRows) {
++    Type(KeyCharacter(row, column));
++    return false;
++  }
++  switch (column / 2) {
++    case kCaps:
++      caps_ = !caps_;
++      return false;
++    case kSpace:
++      Type(' ');
++      return false;
++    case kDelete:
++      Delete();
++      return false;
++    case kDone:
++      Finish(false);
++      return true;
++    default:
++      Finish(true);
++      return true;
++  }
++}
++
++void PromptDialog::Move(int rows, int columns) {
++  row_ = (row_ + rows + kCharacterRows + 1) % (kCharacterRows + 1);
++  if (row_ == kCharacterRows) {
++    // Bottom-row keys are two columns wide: step a whole key at a time.
++    column_ = (column_ / 2 * 2 + columns * 2 + kColumns) % kColumns;
++  } else {
++    column_ = (column_ + columns + kColumns) % kColumns;
++  }
++}
++
++// Reads the pads and acts on new presses. True when that closed the dialog.
++bool PromptDialog::PollGamepad() {
++  if (!input_) return false;
++  const auto pad = input_->GetDialogPad();
++  u16 buttons = pad.buttons;
++  constexpr i16 kStickThreshold = 16000;
++  const auto lx = pad.thumb_lx;
++  const auto ly = pad.thumb_ly;
++  if (ly > kStickThreshold) buttons |= hid::kPadDPadUp;
++  if (ly < -kStickThreshold) buttons |= hid::kPadDPadDown;
++  if (lx < -kStickThreshold) buttons |= hid::kPadDPadLeft;
++  if (lx > kStickThreshold) buttons |= hid::kPadDPadRight;
++  // The press that opened the keyboard is still down at first: wait for all
++  // buttons to be released before taking any.
++  if (!armed_) {
++    armed_ = buttons == 0;
++    held_ = buttons;
++    return false;
++  }
++  const u16 pressed = buttons & ~held_;
++  held_ = buttons;
++
++  constexpr u16 kDirections = hid::kPadDPadUp | hid::kPadDPadDown |
++                              hid::kPadDPadLeft | hid::kPadDPadRight;
++  const double now = ImGui::GetTime();
++  u16 steps = pressed & kDirections;
++  if (steps) {
++    repeat_at_ = now + 0.40;  // first repeat after a pause, then quickly
++  } else if ((buttons & kDirections) && now >= repeat_at_) {
++    steps = buttons & kDirections;
++    repeat_at_ = now + 0.08;
++  }
++  if (steps & hid::kPadDPadUp) Move(-1, 0);
++  if (steps & hid::kPadDPadDown) Move(1, 0);
++  if (steps & hid::kPadDPadLeft) Move(0, -1);
++  if (steps & hid::kPadDPadRight) Move(0, 1);
++
++  if (pressed & hid::kPadA) return Press(row_, column_);
++  if (pressed & hid::kPadB) Delete();
++  if (pressed & hid::kPadX) Type(' ');
++  if (pressed & hid::kPadY) caps_ = !caps_;
++  if (pressed & hid::kPadStart) {
++    Finish(false);
++    return true;
++  }
++  if (pressed & hid::kPadBack) {
++    Finish(true);
++    return true;
++  }
++  return false;
++}
++
++// Draws the key grid with the controller's key highlighted. Keys can also be
++// clicked. True when a click closed the dialog.
++bool PromptDialog::DrawKeys() {
++  const float key_size = KeySize();
++  const ImVec4 highlight = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
++  const float spacing = ImGui::GetStyle().ItemSpacing.x;
++  for (int row = 0; row <= kCharacterRows; ++row) {
++    const int keys = row < kCharacterRows ? kColumns : kActionCount;
++    for (int key = 0; key < keys; ++key) {
++      const int column = row < kCharacterRows ? key : key * 2;
++      const bool selected = row == row_ &&
++                            (row < kCharacterRows ? column == column_ : key == column_ / 2);
++      if (key) {
++        ImGui::SameLine();
++      }
++      char label[16];
++      if (row < kCharacterRows) {
++        std::snprintf(label, sizeof(label), "%c##k%d_%d", KeyCharacter(row, column), row, column);
++      } else {
++        std::snprintf(label, sizeof(label), "%s%s##a%d", kActionLabels[key],
++                      key == kCaps && caps_ ? "*" : "", key);
++      }
++      if (selected) {
++        ImGui::PushStyleColor(ImGuiCol_Button, highlight);
++      }
++      const float width = row < kCharacterRows ? key_size : key_size * 2 + spacing;
++      const bool clicked = ImGui::Button(label, ImVec2(width, key_size));
++      if (selected) {
++        ImGui::PopStyleColor();
++      }
++      if (clicked) {
++        row_ = row;
++        column_ = column;
++        if (Press(row, column)) {
++          return true;
++        }
++      }
++    }
++  }
++  return false;
++}
++
++void PromptDialog::DrawInput() {
++  if (PollGamepad()) return;
++  ImGui::SetNextItemWidth(kColumns * KeySize() +
++                          (kColumns - 1) * ImGui::GetStyle().ItemSpacing.x);
++  if (ImGui::InputText("##body", buffer_.data(), buffer_.size(),
++                       ImGuiInputTextFlags_EnterReturnsTrue)) {
++    Finish(false);
+     return;
+   }
+-  if (accepted) {
+-    ImGui::CloseCurrentPopup();
+-    Choose(0, GetText());
+-  }
++  text_active_ = ImGui::IsItemActive();
++  ImGui::Spacing();
++  if (DrawKeys()) return;
++  ImGui::Spacing();
++  ImGui::TextDisabled("%s", kControls);
+ }
+ 
+ bool PromptDialog::Draw(ImGuiIO& io) {
+--- a/src/xam/xam_ui.cpp
++++ b/src/xam/xam_ui.cpp
+@@ -278,7 +278,7 @@
+                default_text.GetGuestAddress(), title.GetGuestAddress(),
+                description.GetGuestAddress(), buffer.GetGuestAddress(),
+                static_cast<u32>(buffer_length), overlapped.GetGuestAddress());
+-  if (!buffer) {
++  if (!buffer || buffer_length < 2) {
+     return kernel::X_ERROR_INVALID_PARAMETER;
+   }
+ 
+@@ -303,7 +303,7 @@
+       length = 0;
+       if (prompt.canceled || prompt.button != 0) {
+         extended_error = kernel::X_ERROR_CANCELLED;
+-        return kernel::X_ERROR_SUCCESS;
++        return kernel::X_ERROR_CANCELLED;
+       }
+       std::string padded = prompt.text;
+       padded.resize(static_cast<size_t>(buffer_length) + 1, '\0');
+@@ -339,7 +339,7 @@
+                             .buttons = {"OK", "Cancel"},
+                             .text_input = true,
+                             .default_text = def_text_str,
+-                            .max_length = buffer_length};
++                            .max_length = buffer_length - 1};
+     result = XAMDispatchPrompt(std::move(config), close, overlapped.GetGuestAddress());
+   }
+   return result;

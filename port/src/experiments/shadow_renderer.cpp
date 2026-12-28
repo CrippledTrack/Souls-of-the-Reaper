@@ -16,9 +16,18 @@
 #include "overlay_shaders/immediate_vs.h"
 #include "shadow_snapshot.h"
 
+#ifdef SOULS_SHADOW_016
+#include "stock/settings.h"
+#else
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#endif
 #include <rex/ppc/context.h>
+#ifdef SOULS_SHADOW_016
+#include "stock/platform.h"
+#include <rex/gpu/graphics_system.h>
+#include <rex/path_settings.h>
+#else
 #include <rex/ui/vulkan/instance.h>
 #include <rex/ui/windowed_app_context.h>
 
@@ -34,6 +43,7 @@
 #endif
 #include <imgui.h>
 
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -116,12 +126,20 @@ std::atomic<bool> capture_requested{false};
 // (width << 32 | height).
 std::atomic<uint64_t> presented_frames{0};
 std::atomic<uint64_t> render_size{0};
+#ifdef SOULS_SHADOW_016
+REXCVAR_DEFINE_INT32(shadow_device, -1, "Experiments", "Vulkan device index (-1: automatic)");
+#else
 std::function<rex::ui::Presenter *()> rexglue_presenter;  // set once at Initialize
 rex::ui::Window *game_window = nullptr;                   // set once at Initialize
+#endif
 std::filesystem::path compare_dir;
 }  // namespace
 namespace {
 
+#ifdef SOULS_SHADOW_016
+using stock::VulkanInstance;
+using stock::DeviceFunctions;
+#else
 using rex::ui::vulkan::VulkanInstance;
 
 #define SHADOW_EXTRA_DEVICE_FUNCTIONS(X)                                        \
@@ -143,6 +161,7 @@ struct DeviceFunctions {
 #undef XE_UI_VULKAN_FUNCTION
 };
 
+#endif
 constexpr uint32_t kFramesInFlight = 2;
 
 class Renderer {
@@ -171,7 +190,11 @@ class Renderer {
   };
 
  public:
+#ifdef SOULS_SHADOW_016
+  Renderer() = default;
+#else
   explicit Renderer(rex::ui::WindowedAppContext &context) : context_(context) {}
+#endif
   ~Renderer() { Stop(); }
 
   void Start() { thread_ = std::thread([this] { Run(); }); }
@@ -334,6 +357,11 @@ class Renderer {
   }
 #endif
 
+#ifdef SOULS_SHADOW_016
+  void ClientSize(int *width, int *height) const {
+    stock::ClientSize(width, height);
+  }
+#else
   void ClientSize(int *width, int *height) const {
 #ifdef VK_USE_PLATFORM_WIN32_KHR
     RECT rect{};
@@ -355,6 +383,7 @@ class Renderer {
     *width = *height = 0;
   }
 
+#endif
   // --- Setup -------------------------------------------------------------------------------
 
   bool CreateDevice() {
@@ -399,9 +428,13 @@ class Renderer {
     };
     // The SDK's --vulkan_device (an index into the same list ReXGlue's own Vulkan backend
     // uses, and logs at startup) picks the GPU here too; -1 or absent chooses one.
+#ifdef SOULS_SHADOW_016
+    const int wanted = REXCVAR_GET(shadow_device);
+#else
     int wanted = -1;
     if (const std::string flag = rex::cvar::GetFlagByName("vulkan_device"); !flag.empty())
       wanted = std::atoi(flag.c_str());
+#endif
     if (wanted >= 0) {
       uint32_t family = 0;
       VkPhysicalDeviceProperties properties;
@@ -499,6 +532,8 @@ class Renderer {
       REXLOG_ERROR("shadow_renderer: vkCreateDevice failed");
       return false;
     }
+    // Stock Linux builds link the Vulkan 1.3 loader directly.
+#ifndef SOULS_SHADOW_016
 #define XE_UI_VULKAN_FUNCTION(name) \
   dfn_.name = PFN_##name(ifn.vkGetDeviceProcAddr(device_, #name));
 #define XE_UI_VULKAN_FUNCTION_PROMOTED(extension_name, core_name) \
@@ -509,6 +544,7 @@ class Renderer {
     SHADOW_EXTRA_DEVICE_FUNCTIONS(XE_UI_VULKAN_FUNCTION)
 #undef XE_UI_VULKAN_FUNCTION_PROMOTED
 #undef XE_UI_VULKAN_FUNCTION
+#endif
     dfn_.vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
     return true;
   }
@@ -571,6 +607,11 @@ class Renderer {
   }
 #endif
 
+#ifdef SOULS_SHADOW_016
+  bool CreateWindowAndSurface() {
+    if (!stock::CreateSurface(instance_->instance(), &surface_))
+      return false;
+#else
   bool CreateWindowAndSurface() {
 #ifdef VK_USE_PLATFORM_WIN32_KHR
     if (in_game_window.load()) {
@@ -704,6 +745,7 @@ class Renderer {
 #else
     REXLOG_ERROR("shadow_renderer: no window surface is implemented for this platform");
     return false;
+#endif
 #endif
     VkBool32 supported = VK_FALSE;
     instance_->functions().vkGetPhysicalDeviceSurfaceSupportKHR(physical_device_, queue_family_,
@@ -933,7 +975,11 @@ class Renderer {
     }
     if (in_game_window.load(std::memory_order_relaxed)) {
       // ReXGlue's overlays on top: recorded on the UI thread, drawn here.
+#ifdef SOULS_SHADOW_016
+      stock::RecordOverlays(swapchain_extent_);
+#else
       overlay::RequestFrame(context_, swapchain_extent_.width, swapchain_extent_.height);
+#endif
       Barrier(cmd, swapchain_images_[image], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
               VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
@@ -2206,6 +2252,9 @@ class Renderer {
     c = {};
     // ReXGlue's guest output at the same moment (absent in Vulkan-only mode).
     compare::Image rexglue;
+#ifdef SOULS_SHADOW_016
+    // The stock driver does not expose a guest readback interface.
+#else
     rex::ui::Presenter *presenter = rexglue_presenter ? rexglue_presenter() : nullptr;
     if (presenter && !in_game_window.load()) {
       rex::ui::RawImage raw;
@@ -2218,6 +2267,7 @@ class Renderer {
                       size_t(raw.width) * 4);
       }
     }
+#endif
     compare::SaveAsync(compare_dir, guest_frame, std::move(vulkan), std::move(rexglue));
   }
 
@@ -3060,6 +3110,7 @@ class Renderer {
     if (surface_)
       instance_->functions().vkDestroySurfaceKHR(instance_->instance(), surface_, nullptr);
     surface_ = VK_NULL_HANDLE;
+#ifndef SOULS_SHADOW_016
     native_surface_.reset();
 #ifdef VK_USE_PLATFORM_WIN32_KHR
     if (parent_ && hwnd_) {
@@ -3072,11 +3123,14 @@ class Renderer {
       // Windows are destroyed on the UI thread.
       context_.CallInUIThread([window = std::shared_ptr<rex::ui::Window>(std::move(window_))] {});
     }
+#endif
   }
 
 
 
+#ifndef SOULS_SHADOW_016
   rex::ui::WindowedAppContext &context_;
+#endif
   std::thread thread_;
   std::mutex mutex_;
   std::condition_variable signal_;
@@ -3093,8 +3147,10 @@ class Renderer {
   DeviceFunctions dfn_;
   VkQueue queue_ = VK_NULL_HANDLE;
 
+#ifndef SOULS_SHADOW_016
   std::unique_ptr<rex::ui::Window> window_;
   std::unique_ptr<rex::ui::Surface> native_surface_;  // non-Windows: the window's own surface
+#endif
 #ifdef VK_USE_PLATFORM_WIN32_KHR
   HWND hwnd_ = nullptr;
   HWND parent_ = nullptr;  // the game window, in --shadow_renderer_only mode
@@ -3201,6 +3257,26 @@ void RenderSize(uint32_t *width, uint32_t *height) {
   *height = uint32_t(size);
 }
 
+#ifdef SOULS_SHADOW_016
+void Initialize() {
+  if (!Enabled() || renderer)
+    return;
+  const bool only = REXCVAR_GET(shadow_renderer_only);
+  if (only && REX_GRAPHICS()->GetDriverName() != "null") {
+    REXLOG_ERROR("shadow_renderer: in-window mode requires --gpu.driver=null");
+    return;
+  }
+  if (!stock::OpenWindow(only))
+    return;
+  in_game_window = only;
+  taken_over = only;
+  const auto root = REX_PATHS().user_root.Get();
+  compare_dir = REXCVAR_GET(shadow_compare_dir).empty()
+                    ? root / "shadow_compare" : std::filesystem::path(REXCVAR_GET(shadow_compare_dir));
+  shaders::Start(root / "shader_cache");
+  renderer = std::make_unique<Renderer>();
+  renderer->Start();
+#else
 namespace {
 // First run in the game window: the shaders convert while the game loads, and the window
 // shows this instead of a half-drawn game.
@@ -3275,15 +3351,23 @@ void Initialize(rex::ui::WindowedAppContext &context, const std::filesystem::pat
   }
   renderer = std::make_unique<Renderer>(context);
   renderer->Start();
+#endif
   active = renderer.get();
 }
 
 void Shutdown() {
+#ifdef SOULS_SHADOW_016
+  taken_over = false;
+#else
   if (taken_over.exchange(false) && !skip_in_hooks.exchange(false))
     rex::cvar::SetFlagByName("gpu_host_rendering", "true");
+#endif
   active = nullptr;
   renderer.reset();
   shaders::Stop();
+#ifdef SOULS_SHADOW_016
+  stock::CloseWindow();
+#endif
 }
 
 void OnGuestDraw(const uint8_t *base, uint32_t device, uint32_t primitive, uint32_t base_vertex,
@@ -3332,6 +3416,7 @@ void OnGuestPresent() {
   frame->capture_ns = capture_ns;
   capture_ns = 0;
   r->OnGuestPresent(std::move(frame));
+#ifndef SOULS_SHADOW_016
   // --shadow_renderer_only: ReXGlue keeps drawing until every shader seen so far has been
   // converted and the renderer is running, then hands over for good (from the next frame).
   if (REXCVAR_GET(shadow_renderer_only) && !in_game_window.load(std::memory_order_relaxed) &&
@@ -3347,6 +3432,13 @@ void OnGuestPresent() {
     }
     REXLOG_INFO("shadow_renderer: taking over from ReXGlue at guest frame {}", guest_frames);
   }
+#endif
 }
 
+#ifdef SOULS_SHADOW_016
+void UpdateWindow() {
+  if (renderer && stock::PollWindow())
+    capture_requested = true;
+}
+#endif
 }  // namespace d3::shadow

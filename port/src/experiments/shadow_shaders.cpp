@@ -2,9 +2,14 @@
 // shaders for the Vulkan renderer. See shadow_shaders.h.
 #include "experiments/shadow_shaders.h"
 
+#ifdef SOULS_SHADOW_016
+#include "stock/settings.h"
+#include <rex/platform/file.h>
+#else
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -264,7 +269,11 @@ void Start(const fs::path &root) {
   xenos_dir = root / "xenos";
   spirv_dir = root / "spirv";
   work_dir = root / "work";
+#ifdef SOULS_SHADOW_016
+  const fs::path tools = rex::platform::GetExecutableFolder() / "xenosrecomp";
+#else
   const fs::path tools = rex::filesystem::GetExecutableFolder() / "xenosrecomp";
+#endif
 #ifdef _WIN32
   tool = tools / "XenosRecomp.exe";
 #else

@@ -4,7 +4,10 @@
   "version": "0.2.0",
   "identifier": "org.soulsofthereaper.launcher",
   "build": {
-    "frontendDist": "../src"
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build:web",
+    "frontendDist": "../web-dist"
   },
   "app": {
     "withGlobalTauri": true,

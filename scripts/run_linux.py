@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch the Linux base-disc port or its asset-free Vulkan diagnostics."""
+"""Launch the Linux game with RexGlue 0.16.0 by default, or run GPU diagnostics."""
 import argparse
 import hashlib
 import json
@@ -71,28 +71,46 @@ def launch_command(args, extra):
     if args.probe or args.render_smoke:
         name = "d3-gpu-probe" if args.probe else "d3-render-smoke"
         return [str(ROOT / "port/out/build/linux-probe" / name), *extra]
-    if getattr(args, "basic", False) or getattr(args, "rexglue_016", False):
+    if not getattr(args, "legacy_sdk", False):
         import rexglue_basic
         game = args.game_dir.resolve()
         _, update, xex = update_layout(game) if args.title_update else (game, None, game / "Default.xex")
         plain = args.basic or args.plain
         host = rexglue_basic.host_dir(bool(args.title_update), plain)
-        if getattr(args, "native_variants", False):
+        shadow = getattr(args, "shadow", False)
+        side = getattr(args, "shadow_side_by_side", False)
+        if shadow:
+            host = rexglue_basic.shadow_host_dir(bool(args.title_update), getattr(args, "native_variants", False),
+                                                 getattr(args, "shared_guest", False))
+        elif getattr(args, "native_variants", False):
             host = rexglue_basic.native_host_dir(getattr(args, "shared_guest", False), plain)
         elif getattr(args, "shared_guest", False):
             host = rexglue_basic.shared_host_dir(bool(args.title_update), plain)
-        command = [str(host / "diablo3"),
+        import game_bin
+        mode = "shadow" if shadow else "basic" if plain else "normal"
+        staged = game_bin.find(game, bool(args.title_update), mode,
+                               getattr(args, "native_variants", False), getattr(args, "shared_guest", False))
+        command = [str(staged or host / "diablo3"),
                    f"--title.game_root={game}", f"--title.entry={xex.relative_to(game).as_posix()}",
                    f"--app.user_root={args.state_dir.resolve()}"]
         # 480 MiB can exhaust the title budget during guest thread creation.
         defaults = {"--runtime.title_memory_mb": "0", "--runtime.ignore_thread_affinities": "false"}
         overrides = {arg.split("=", 1)[0] for arg in extra}
+        if shadow:
+            if side:
+                defaults["--shadow.renderer"] = "true"
+                defaults["--gpu.driver"] = "vulkan"
+            else:
+                defaults["--shadow.renderer_only"] = "true"
+                defaults["--gpu.driver"] = "null"
         if not plain and getattr(args, "extra_features", False):
             defaults["--pc.extra_features"] = "true"
             # These settings must be in place before the SDK opens the window and GPU.
             state = args.state_dir.resolve()
             scale = saved_render_scale(state)
-            if scale and not overrides.intersection({"--gpu.resolution_scale_x", "--gpu.resolution_scale_y"}):
+            if scale and shadow:
+                defaults["--shadow.render_height"] = 720 * int(scale)
+            if scale and (not shadow or side) and not overrides.intersection({"--gpu.resolution_scale_x", "--gpu.resolution_scale_y"}):
                 defaults["--gpu.resolution_scale_x"] = defaults["--gpu.resolution_scale_y"] = scale
             mode = saved_pc_option(state, "window_mode", "pc-window-mode.txt", 2)
             if mode and "--fullscreen" not in overrides:
@@ -134,7 +152,8 @@ def launch_command(args, extra):
         # The title update reads patch assets through update:\ even with a prepatched XEX.
         game_root = pathlib.Path(option_value(extra, "--game_data_root", str(args.game_dir.resolve())))
         defaults["--update_data_root"] = update_layout(game_root)[1]
-    return [str(ROOT / "port/out/build" / name / "diablo3"),
+    staged = args.game_dir.resolve() / "bin/linux-x64/legacy" / name / "diablo3"
+    return [str(staged if staged.is_file() else ROOT / "port/out/build" / name / "diablo3"),
             *(f"{key}={value}" for key, value in defaults.items() if key not in overrides), *extra]
 
 
@@ -145,10 +164,13 @@ def main():
     mode.add_argument("--render-smoke", action="store_true")
     mode.add_argument("--extra-features", action="store_true",
                       help="Switch on the optional PC menu settings and read the saved render scale")
-    parser.add_argument("--rexglue-016", action="store_true", help="Run the Linux 0.16.0 host without Shadow")
+    parser.add_argument("--shadow", action="store_true", help="Present using Shadow Vulkan on RexGlue 0.16")
+    parser.add_argument("--shadow-side-by-side", action="store_true", help="Show Shadow beside stock Vulkan")
+    parser.add_argument("--legacy-sdk", action="store_true",
+                        help="Run the older patched SDK instead of RexGlue 0.16.0 (automatic for diagnostics)")
     parser.add_argument("--native-variants", action="store_true", help="Run the native Base and Update host")
     parser.add_argument("--shared-guest", action="store_true", help="Run the shared guest Linux 0.16 build")
-    mode.add_argument("--basic", action="store_true", help="Run the stock RexGlue 0.16.0 basic build")
+    mode.add_argument("--basic", action="store_true", help="Run the Basic build without PC features or Shadow")
     mode.add_argument("--plain", action="store_true",
                       help="Run the build compiled without the optional PC features")
     parser.add_argument("--title-update", choices=["usa"], help="Run the separate verified update build")
@@ -164,17 +186,24 @@ def main():
     parser.add_argument("--import-ps3-save", type=pathlib.Path,
                         help="Import a PS3 save once into a separate update state, then reuse it")
     args, extra = parser.parse_known_args()
-    if args.shared_guest or args.native_variants:
-        args.rexglue_016 = True
-    if args.basic or args.rexglue_016:
-        if args.probe or args.render_smoke:
-            parser.error("--rexglue-016 requires a game launch")
+    args.legacy_sdk = args.legacy_sdk or args.probe or args.render_smoke
+    if args.legacy_sdk and (args.shadow or args.shadow_side_by_side or args.native_variants or args.shared_guest):
+        parser.error("Shadow and shared/native builds require a RexGlue 0.16 game launch")
+    if args.shadow or args.shadow_side_by_side:
+        if args.basic or args.plain:
+            parser.error("Shadow requires Normal or Extras")
+        if any(arg.split("=")[0] in {"--gpu.driver", "--shadow.renderer", "--shadow.renderer_only"} for arg in extra):
+            parser.error("Use --shadow or --shadow-side-by-side to select the renderer")
+        args.shadow = True
+    if args.legacy_sdk and args.basic:
+        args.plain = True
+    if not args.legacy_sdk:
         if args.import_ps3_save or args.player_profile or args.username or args.profile != "normal":
-            parser.error("The stock SDK does not use patched SDK profiles or PS3 imports")
+            parser.error("Patched SDK profiles and PS3 imports require --legacy-sdk")
         reserved = {"--game_data_root", "--user_data_root", "--title.game_root", "--title.entry",
                     "--title.update_root", "--app.user_root"}
         if any(arg.split("=")[0] in reserved for arg in extra):
-            parser.error("Use --game-dir, --title-update and --state-dir for stock SDK paths")
+            parser.error("Use --game-dir, --title-update and --state-dir for 0.16 SDK paths")
     if args.import_ps3_save and (args.title_update != "usa" or args.probe or args.render_smoke):
         parser.error("--import-ps3-save requires --title-update usa and a game launch")
     if args.title_update:
@@ -192,11 +221,18 @@ def main():
             name += "-native-shared" if args.shared_guest else "-native"
         elif args.shared_guest:
             name += "-shared"
-        if args.basic or args.rexglue_016:
+        if not args.legacy_sdk:
             name += "-basic-016" if args.basic or args.plain else "-normal-016"
         args.state_dir = data_home / name
     command = launch_command(args, extra)
     if not pathlib.Path(command[0]).is_file():
+        if args.shadow:
+            variant = "update" if args.title_update else "base"
+            flags = " --native-variants" if args.native_variants else ""
+            if args.shared_guest:
+                flags += " --shared-guest"
+            parser.error("Executable missing; run scripts/build_client.py --shadow" +
+                         (flags or f" --variants {variant}"))
         if args.native_variants:
             flag = " --shared-guest" if args.shared_guest else ""
             basic = " --basic" if args.basic or args.plain else ""
@@ -204,11 +240,15 @@ def main():
         if args.shared_guest:
             flag = " --basic" if args.basic or args.plain else ""
             parser.error("Executable missing; run scripts/build_client.py --shared-guest" + flag)
-        flag = " --probe" if args.probe or args.render_smoke else ((" --title-update usa" if args.title_update else "") + (" --no-extra-features" if args.plain else ""))
+        flag = " --title-update usa" if args.title_update else ""
+        if args.probe or args.render_smoke:
+            flag = " --probe"
+        elif args.legacy_sdk:
+            flag += " --legacy-sdk"
         if args.basic:
-            flag += " --basic --rexglue-016"
-        elif args.rexglue_016:
-            flag += " --rexglue-016"
+            flag += " --basic"
+        elif args.plain:
+            flag += " --no-extra-features"
         parser.error("Executable missing; run scripts/build_linux.py" + flag)
     if not (args.probe or args.render_smoke):
         game = pathlib.Path(option_value(extra, "--game_data_root", str(args.game_dir.resolve())))

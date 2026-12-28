@@ -1,4 +1,8 @@
 #include "pc_startup.h"
+#ifdef SOULS_SHADOW_016
+#include "experiments/shadow_renderer.h"
+#include "experiments/shadow_shaders.h"
+#endif
 #include "pc_features.h"
 #include "pc_features_logic.h"
 
@@ -84,12 +88,23 @@ void UpdatePC() {
   const auto video = REX_UI()->GetVideoMode();
   const auto window = REX_INPUT()->GetPointer();
   auto& gpu = graphics.GetSettings();
-  auto text = std::format("Souls of the Reaper | {:.1f} FPS | Render {}x{}", stats.fps,
-                          video.width * gpu.resolution_scale_x.Get(),
-                          video.height * gpu.resolution_scale_y.Get());
+  uint32_t width = video.width * gpu.resolution_scale_x.Get();
+  uint32_t height = video.height * gpu.resolution_scale_y.Get();
+  auto driver = graphics.GetDriverName();
+#ifdef SOULS_SHADOW_016
+  if (shadow::HasTakenOver()) {
+    driver = "Shadow Vulkan";
+    shadow::RenderSize(&width, &height);
+    uint32_t converted, remaining;
+    shadow::shaders::Progress(&converted, &remaining);
+    if (remaining)
+      driver += std::format(" | Converting shaders {}/{}", converted, converted + remaining);
+  }
+#endif
+  auto text = std::format("Souls of the Reaper | {:.1f} FPS | Render {}x{}", stats.fps, width, height);
   if (window.window_width && window.window_height)
     text += std::format(" | Window {}x{}", window.window_width, window.window_height);
-  text += " | " + graphics.GetDriverName();
+  text += " | " + driver;
   if (auto result = REX_UI()->GetSettings().title.Set(rex::SettingLayer::kRuntime, text); !result)
     REXLOG_WARN("Window title: {}", result.error().message);
   static bool logged = false;

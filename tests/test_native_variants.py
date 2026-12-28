@@ -109,12 +109,15 @@ class NativeVariantTests(unittest.TestCase):
               patch.object(build_client, "check_free_space"),
               patch.object(build_client, "sdk_installed", return_value=True),
               patch.object(build_client.shutil, "which", side_effect=lambda tool: tool),
+              patch.object(build_client.game_bin, "stage") as publish,
               patch.object(build_client, "run") as run):
             for shared in (False, True):
                 run.reset_mock()
+                publish.reset_mock()
                 flags = ["--shared-guest"] if shared else []
                 build_client.main(["--basic", "--native-variants", "--game-dir", str(self.game),
                                    "--game-dir-update", str(self.game), *flags])
+                publish.assert_called_once_with(basic.native_build_dir(shared), self.game, "native", shared, "basic")
                 configure, compile_ = run.call_args_list
                 self.assertIn("-DSOULS_NATIVE_VARIANTS=ON", configure.args)
                 self.assertIn("-DSOULS_SHARE_NATIVE=" + ("ON" if shared else "OFF"), configure.args)
@@ -126,7 +129,7 @@ class NativeVariantTests(unittest.TestCase):
             self.assertIn("diablo3_pc", compile_.args)
 
     def test_combined_host_has_its_own_build_and_launch_path(self):
-        args = argparse.Namespace(basic=True, rexglue_016=True, shared_guest=True, native_variants=True,
+        args = argparse.Namespace(basic=True, legacy_sdk=False, shared_guest=True, native_variants=True,
                                   title_update=None, game_dir=self.game, game_dir_update=None,
                                   state_dir=self.root, probe=False, render_smoke=False, regenerate=False,
                                   cmake="cmake", sdk_prefix=self.root, jobs=4, variants=["base-plain", "update-plain"])
@@ -153,7 +156,7 @@ class NativeVariantTests(unittest.TestCase):
     def test_shared_pc_build_reuses_one_target_for_both_titles(self):
         args = argparse.Namespace(game_dir=self.game, game_dir_update=None, sdk_prefix=self.root,
                                   cmake="cmake", jobs=4, regenerate=False, shared_guest=True,
-                                  native_variants=True, rexglue_016=True)
+                                  native_variants=True, legacy_sdk=False)
         for variants, expected in [
             (["base", "update"], ["diablo3_pc"]),
             (["base", "update", "base-plain", "update-plain"], ["diablo3", "diablo3_pc"]),
@@ -168,7 +171,7 @@ class NativeVariantTests(unittest.TestCase):
             self.assertEqual(compile_[compile_.index("--target") + 1:], expected)
 
     def test_normal_and_extras_dispatch(self):
-        args = argparse.Namespace(basic=False, plain=False, rexglue_016=True, shared_guest=True,
+        args = argparse.Namespace(basic=False, plain=False, legacy_sdk=False, shared_guest=True,
                                   native_variants=True, game_dir=self.game, state_dir=self.root,
                                   probe=False, render_smoke=False)
         for args.title_update, title in [(None, "base"), ("usa", "update")]:
@@ -183,3 +186,46 @@ class NativeVariantTests(unittest.TestCase):
             self.assertNotIn("--pc.extra_features=true", normal)
             self.assertIn("--pc.extra_features=true", extras)
             self.assertEqual(any(a.startswith("--title.update_root=") for a in extras), bool(args.title_update))
+
+    def test_shadow_build_and_launch_paths(self):
+        with (patch.multiple(build_client, HOST="linux", WINDOWS=False, MACOS=False),
+              patch.object(build_client, "base_ready", return_value=True),
+              patch.object(build_client, "update_ready", return_value=True),
+              patch.object(build_client, "missing_tools", return_value=[]),
+              patch.object(build_client, "check_free_space"),
+              patch.object(build_client, "sdk_installed", return_value=True),
+              patch.object(build_client, "converter_state", return_value="current"),
+              patch.object(build_client.shutil, "which", side_effect=lambda tool: tool),
+              patch.object(basic, "stage_shadow") as stage,
+              patch.object(build_client.game_bin, "stage") as publish,
+              patch.object(build_client, "run") as run):
+            for native, shared in [(True, False), (True, True), (False, True)]:
+                run.reset_mock()
+                stage.reset_mock()
+                publish.reset_mock()
+                flags = ["--native-variants"] if native else []
+                if shared:
+                    flags.append("--shared-guest")
+                build_client.main(["--shadow", "--game-dir", str(self.game), *flags])
+                self.assertEqual(publish.call_count, 1 if native else 2)
+                configure, compile_ = run.call_args_list[-2:]
+                self.assertIn("-DSOULS_SHADOW_016=ON", configure.args)
+                targets = compile_.args[compile_.args.index("--target") + 1:]
+                if native:
+                    self.assertEqual(targets, ("diablo3_shadow",))
+                    stage.assert_called_once_with(basic.native_build_dir(shared) / "shadow")
+                else:
+                    self.assertEqual(targets, ("shadow_base", "shadow_update"))
+                    self.assertEqual(stage.call_count, 2)
+                    for generate in run.call_args_list[:-2]:
+                        self.assertIn("--codegen-only", generate.args)
+                        self.assertNotIn("--shadow", generate.args)
+                for update in (False, True):
+                    args = argparse.Namespace(native_variants=native, shared_guest=shared,
+                                              shadow=True, basic=False, plain=False, legacy_sdk=False,
+                                              game_dir=self.game, state_dir=self.root, probe=False,
+                                              title_update="usa" if update else None, render_smoke=False)
+                    host = (basic.native_build_dir(shared) if native else
+                            basic.SHARED_BUILD / ("update" if update else "base")) / "shadow"
+                    stage.assert_any_call(host)
+                    self.assertEqual(Path(run_linux.launch_command(args, [])[0]), host / "diablo3")

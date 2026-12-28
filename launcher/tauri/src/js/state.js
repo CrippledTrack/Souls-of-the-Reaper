@@ -18,7 +18,7 @@ export const FPS_VERSION = 2;
  */
 const DEFAULTS = {
   lang: 0, path: 1, fps: 2, res: 0, display: 0, mouse: 0, glyphs: 2, vkpath: 1,
-  vsyncMode: -1, backend: 0, build: null, profile: '',
+  vsyncMode: -1, backend: 0, linuxRenderer: 0, build: null, profile: '',
 };
 const STRING_KEYS = ['build'];
 
@@ -63,9 +63,9 @@ export function migrateFps(state, rules, saved) {
  * @returns {import('./types').UiState}
  */
 export function uiState(state, rules) {
-  const { lang, path, fps, res, display, mouse, glyphs, vkpath, vsyncMode, backend } = state;
+  const { lang, path, fps, res, display, mouse, glyphs, vkpath, vsyncMode, backend, linuxRenderer } = state;
   const build = rules.curBuild();
-  return { lang, path, fps, fpsVersion: FPS_VERSION, res, display, mouse, glyphs, vkpath, vsyncMode, backend, build: build ? build.id : null };
+  return { lang, path, fps, fpsVersion: FPS_VERSION, res, display, mouse, glyphs, vkpath, vsyncMode, backend, linuxRenderer, build: build ? build.id : null };
 }
 
 /**
@@ -82,6 +82,12 @@ export function createRules(caps, state) {
   const vk = () => linux || mac || (winVk() && state.backend === 1);
   return {
     linux, mac, winVk, vk, curBuild,
+    linuxRenderer() {
+      const b = curBuild();
+      if (!linux || !b?.shadowExecutable) return 0;
+      if (state.linuxRenderer === 2) return 2;
+      return state.linuxRenderer === 1 || b.executable === b.shadowExecutable ? 1 : 0;
+    },
     extras: () => { const b = curBuild(); return !!(b && b.extras); },
     glyphs: () => { const b = curBuild(); return !!(b && b.extras && b.glyphs); },
     fpsList: () => FPS[vk() ? 1 : state.path],

@@ -1,8 +1,30 @@
 # Custom renderer: design notes (Vulkan first)
 
+For the Linux port to stock RexGlue 0.16.0, follow the
+[Shadow build and launch instructions](../../docs/building-the-game.md#experimental-shadow-renderer-on-linux).
+The legacy `--shadow_render_height` setting, for example, is now `--shadow.render_height`.
+
 The aim is a renderer that draws Diablo III through Vulkan from the game's own draw calls.
 It uses the shaders XenosRecomp converted ahead of time (see README.md) instead of ReXGlue's
 emulated Xenos GPU.
+
+## Native variants and shared guest calls on Linux
+
+The native Shadow host builds the three guest hook sources for each title.
+The two sets of hooks use the SDK's `base_sub_` and `update_sub_` symbol
+prefixes and share one renderer, settings registry and shader converter.
+
+The shared compiler aliases each matched guest symbol to a weak common
+function. Calls between matched bodies can also go directly to that function.
+[shadow_hooks.py](../../scripts/shadow_hooks.py) reads the compiled hook
+symbols with `nm` and generates a Shadow-specific linker script and C++ file.
+The script keeps each intercepted symbol bound to its hook and points the
+hook's original call at the SDK's strong common implementation. The C++ file
+overrides the weak common entry point for direct calls. In native builds it
+uses the active guest table to choose the hook, falling back to the original
+if only the other title has a hook. Unmatched guest functions retain the
+SDK's usual weak entry points. The original alias scripts and compiled guest
+objects remain available to Basic and Normal.
 
 ## What the game's Direct3D does (USA title update, measured 2026-11-06)
 

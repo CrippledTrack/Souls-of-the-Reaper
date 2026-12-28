@@ -16,8 +16,10 @@ pub struct BuildRequest {
     pub iso: String,
     pub title_update: String,
     pub variants: Vec<String>,
+    #[serde(default)]
+    pub shadow: bool,
     pub cmake: String,
-    /// The user agreed to fetch and build the pinned ReXGlue SDK when it is missing.
+    /// Approval for the pinned SDK and, for Shadow builds, XenosRecomp.
     #[serde(default)]
     pub download_sdk: bool,
     /// The user agreed to fetch the repository sources when the launcher has no checkout.
@@ -41,7 +43,6 @@ pub fn build_client_arguments(
 ) -> Result<Vec<String>, Message> {
     let mut args = vec![
         repo.join("scripts/build_client.py").display().to_string(),
-        "--rexglue-016".into(),
         format!("--game-dir={}", game.display()),
     ];
     // One folder for both means update is built as an overlay inside it.
@@ -66,6 +67,12 @@ pub fn build_client_arguments(
     }
     if request.variants.is_empty() {
         return Err(msg!("err.build.noVariant"));
+    }
+    if request.shadow {
+        if platform != Platform::Linux || request.variants.iter().any(|v| v.ends_with("-plain")) {
+            return Err(msg!("err.option.renderer"));
+        }
+        args.push("--shadow".into());
     }
     // A native executable always contains both titles. Keep mixed requests
     // (e.g. Base PC and Update Basic) and single-title builds independent.
@@ -103,7 +110,6 @@ mod tests {
             args,
             [
                 script.to_str().unwrap(),
-                "--rexglue-016",
                 "--game-dir=/g/base",
                 "--game-dir-update=/g/update",
                 "--iso=/isos/d3 usa.iso",
@@ -152,5 +158,22 @@ mod tests {
         let windows = run(Platform::Windows, &["base", "update"]).unwrap();
         assert!(windows.contains(&"--variants=base,update".to_string()));
         assert!(!windows.contains(&"--data-only".to_string()));
+    }
+
+    #[test]
+    fn shadow_pairs_use_shared_native_and_skip_basic() {
+        let dir = Path::new("/repo");
+        let make = |platform, variants: &[&str]| {
+            let req = BuildRequest { shadow: true, ..request(variants) };
+            build_client_arguments(platform, dir, &req, dir, dir)
+        };
+        let paired = make(Platform::Linux, &["base", "update"]).unwrap();
+        for flag in ["--shadow", "--native-variants", "--shared-guest", "--no-sdk-download"] {
+            assert!(paired.contains(&flag.to_string()));
+        }
+        let single = make(Platform::Linux, &["update"]).unwrap();
+        assert!(!single.contains(&"--native-variants".to_string()));
+        assert!(make(Platform::Linux, &["base-plain"]).is_err());
+        assert!(make(Platform::MacOs, &["base"]).is_err());
     }
 }

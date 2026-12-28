@@ -1,6 +1,6 @@
 # ReXGlue 0.16.0 launcher
 
-The Tauri launcher uses the stock SDK on every platform. The **Build from disc image…**
+The Tauri launcher targets RexGlue 0.16.0. The **Build from disc image…**
 panel currently works on Linux. Windows and macOS need compatible game hosts before
 they can be tested. Older patched executables are ignored.
 
@@ -14,31 +14,49 @@ variants and shared guest compilation. This requires LLVM's `ld.lld`.
 
 With **Optional PC features** checked, one Normal executable offers two menu
 choices, with and without Extras. Uncheck it to compile a separate Basic executable.
-The launcher lists each title and mode once under Game Version. If separate
-and combined executables coexist, it uses the most recently modified executable
-for that title and mode. Each title keeps its own save directory.
+The launcher lists each title and mode once under Game Version. It prefers the
+most recently staged build for each title, mode and renderer. Saving a new
+game folder refreshes the list. Development builds have their own
+`development/` subdirectory. Each title keeps its own save directory.
 
-| Game Version | Linux executable under `port/out/build/` |
+| Game Version | Linux executable under `game/bin/linux-x64/` |
 | --- | --- |
-| Base, Base + Extras | `linux-basic-016/normal/diablo3` |
-| Base (Basic) | `linux-basic-016/diablo3` |
-| Update, Update + Extras | `linux-basic-update-016/normal/diablo3` |
-| Update (Basic) | `linux-basic-update-016/diablo3` |
-| Both titles, Normal and Extras | `linux-native-shared-016/normal/diablo3` |
-| Both titles, Basic | `linux-native-shared-016/diablo3` |
+| Base, Base + Extras | `diablo3-base` |
+| Base (Basic) | `diablo3-base-basic` |
+| Update, Update + Extras | `diablo3-update` |
+| Update (Basic) | `diablo3-update-basic` |
+| Both titles, Normal and Extras | `diablo3` |
+| Both titles, Basic | `diablo3-basic` |
+| Both titles, Shadow | `diablo3-shadow` |
 
-The panel calls [build_client.py](../../scripts/build_client.py) with
-`--rexglue-016` for both SDK checks and compilation. It asks before downloading
+The panel uses [build_client.py](../../scripts/build_client.py) and its default
+RexGlue 0.16.0 SDK for both status checks and compilation. It asks before downloading
 the [RexGlue submodule](../../third_party/rexglue-sdk) and its dependencies.
 See [Building the game](../../docs/building-the-game.md#linux-builds-with-rexglue-0160)
-for command-line examples. Shadow, the shader converter, patched presentation
-effects and the patched profile selector are unavailable with this SDK.
+for command-line examples.
+
+### Shadow renderer on Linux
+
+Keep **Optional PC features** checked and select **Shadow renderer (experimental)**.
+Use **Title Update** and **Include Base in the same executable** for a shared
+native build. The launcher checks XenosRecomp and asks before downloading or
+rebuilding it. The first launch converts the game's shaders and can briefly
+display a dark window. See the [Vulkan requirements](../../docs/building-the-game.md#experimental-shadow-renderer-on-linux).
+
+Choose **Renderer** on the main screen to switch between Vulkan and Shadow.
+**Side by side** opens both renderers for comparison. The stock render path
+setting applies to Vulkan. Shadow uses the selected GPU and internal resolution.
+A Shadow-only install offers Shadow and comparison. Basic uses stock rendering.
+
+Shadow shares the corresponding Normal save folder. The build installs its
+shader converter under `game/bin/linux-x64/xenosrecomp/`.
 
 ### Without a checkout
 
-For a packaged install, keep the executable, runtime libraries and generated
-`rexglue-0.16.0` file together beside the launcher, with your files under `game/`.
-The marker identifies the compiled variant even when the disc and update share a folder.
+Keep the launcher beside `game/` or select a game folder in Settings.
+Move the complete folder, including the libraries and `*.rexglue-0.16.0.json`
+records in `bin/`. The launcher also supports older packages with the
+executable, runtime libraries and `rexglue-0.16.0` marker beside the launcher.
 
 A standalone Linux launcher can fetch sources after confirmation. Stable is available
 when the pinned revision contains the 0.16.0 project or a clean release pins itself.
@@ -66,7 +84,7 @@ caches are excluded from the copy.
 
 ## Run and build
 
-Install Rust, Node.js/npm and the
+Install Rust, Node.js 22.13+ (22 LTS) or 24+ with npm, and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Linux needs
 the GTK 3 and WebKitGTK 4.1 development packages; Windows needs the MSVC build
 tools and the WebView2 runtime (included with Edge on Windows 10/11); macOS needs
@@ -75,38 +93,35 @@ the Xcode command line tools.
 ```sh
 cd launcher/tauri
 npm ci
-npm run dev          # or: npm run build (Release, no installer bundle)
+npm run dev          # Tauri and Vite with hot reloading
+npm run dev:web      # browser preview with sample builds, no native actions
+npm run build:web    # production frontend only
+npm run build        # production frontend and Release executable
 ```
 
-The debug executable is `src-tauri/target/debug/sotr-launcher` (`.exe` on
-Windows); `npm run build` produces `src-tauri/target/release/sotr-launcher`. Run it from
-anywhere inside the checkout, or place a Release build beside an installed
-`diablo3`. The page is served straight from `src/` (see [Page layout](#page-layout));
-`npm run icons` (run by `dev` and `build`) generates the icons. Generated files,
-dependencies and build outputs are ignored.
+Run one command at a time. The debug executable needs the Vite server on
+`127.0.0.1:1420`. For a standalone executable use `npm run build`, which embeds
+`web-dist/` in `src-tauri/target/release/sotr-launcher` (`.exe` on Windows).
+Run it inside the checkout or beside an installed `diablo3`. The desktop
+commands generate icons automatically.
 
 ## Page layout
 
-The page is plain HTML, CSS and ES modules, served as they are (no bundler, no
-compile step):
+Vite compiles the Svelte 5 frontend. Edit the source files below and keep the
+generated output out of Git.
 
 | Path | What it holds |
 | --- | --- |
-| `src/index.html` | Markup: the menu stage, the Launch settings and Build panels |
-| `src/css/` | `base.css` (design, menu), `panels.css` (panels, status line) |
-| `src/assets/` | The Old Fenris font, the background and the font credit image |
-| `src/locales/` | Launcher text, one module per language (see [Localization](#localization)) |
-| `src/js/main.js` | `start(window)`: builds the context and wires the modules together |
-| `src/js/state.js` | Menu state restored from `SAVED_STATE`, and the rules derived from it |
-| `src/js/menu.js`, `remap.js`, `rows.js`, `lang-popup.js` | The main menu, the Remap Controls view, a menu row, the language button |
-| `src/js/launch-config.js` | What Play sends (`GameOptions` on the host) |
-| `src/js/settings-panel.js`, `build-panel.js` | The two panels |
-| `src/js/host.js`, `types.d.ts` | Tauri commands and events; the shared types, including every command's arguments |
+| `src/index.html`, `src/js/boot.js`, `src/main.ts` | Page entry, browser preview and Svelte mount |
+| `src/App.svelte` | Window controls, layout, launch flow and active view |
+| `src/components/` | Menu rows, language picker, profiles, remapping, prompts, settings and builds |
+| `src/css/`, `src/assets/` | Shared styles, fonts and artwork |
+| `src/locales/` | Launcher messages by language |
+| `src/js/state.js`, `menu.js`, `remap.js`, `profiles.js` | Saved choices, renderer rules, key names and profile commands |
+| `src/js/launch-config.js`, `host.js`, `types.d.ts` | Launch options, Tauri commands, events and shared types |
 
-Modules export functions and touch no DOM when they load, so the tests import
-`main.js` and run `start()` against a jsdom window. The JavaScript carries
-`// @ts-check` and JSDoc types: `npm test` runs `tsc` (no output files) first,
-which catches unknown message keys, command names and argument shapes.
+`npm test` runs Svelte and TypeScript checks, then Vite bundles the same
+components for jsdom. Each test window mounts the app with a stub Tauri host.
 
 The Rust host is split the same way: `game/` (build discovery, folders,
 validation, game arguments; no Tauri, so it is tested on any host), `tools/`
@@ -122,10 +137,8 @@ another locale leaves out shows in English. The launcher's language follows the
 game language chosen with the language button (`ui` in `src/js/languages.js`).
 
 - In JS, `t('key', { name })` returns the text with `{name}` filled in.
-- Static markup carries the key instead: `data-i18n="key"` (text),
-  `data-i18n-html="key"` (markup, when a text needs it) and
-  `data-i18n-attr="title:key;aria-label:key"`. The English text stays in the
-  HTML as written.
+- In Svelte, use `{t('key')}` for text and `title={t('key')}` for attributes.
+  Changing the selected language updates them automatically.
 - The host never sends English. Errors, tool notes and warnings are
   `Message { key, params }` (`msg!("err.…", name = value)` in Rust); the page
   shows them with `t`. Detail nobody can translate (an I/O error, the build
@@ -133,7 +146,7 @@ game language chosen with the language button (`ui` in `src/js/languages.js`).
 
 To translate, copy keys from `en.js` into the language's file and keep every
 `{placeholder}`. To add text, add the key to `en.js` first. The tests check
-that every key used by `msg!`, `index.html` and the locales exists in `en.js`,
+that every key used by `msg!`, Svelte markup and the locales exists in `en.js`,
 and that translations keep the English placeholders. Key groups: `menu.*`,
 `value.*`, `remap.*` (main screen), `settings.*`, `build.*`, `status.*`,
 `common.*` (panels), `err.*`, `note.*`, `warn.*` (from the host).
@@ -141,7 +154,7 @@ and that translations keep the English placeholders. Key groups: `menu.*`,
 ## Checks
 
 ```sh
-npm test                                          # tsc type check, then the page tests (jsdom)
+npm test                                          # Svelte, TypeScript and jsdom tests
 cargo test --manifest-path src-tauri/Cargo.toml   # discovery, validation, arguments, message keys
 ```
 

@@ -1,7 +1,7 @@
 // Build panel: tools, downloads, variants and running a build.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tick, BUILDS, DEVELOPMENT_BUILD, TOOLS_OK, tauriPage } from './harness.mjs';
+import { tick, change, BUILDS, DEVELOPMENT_BUILD, TOOLS_OK, tauriPage } from './harness.mjs';
 
 test('Only the pinned SDK is checked even if an old report includes a converter', async () => {
   const missing = { ...TOOLS_OK, converter: { installed: false, commit: '990d03b28a27b50277ee5d8d942e1c5f873869d1' } };
@@ -118,7 +118,7 @@ test('A double click on Build starts one build and the panel stays busy until it
   assert.equal(calls.filter(c => c.command === 'start_build').length, 2, 'Build works again afterwards');
 });
 
-const tick1 = (doc, el, on) => { el.checked = on; el.dispatchEvent(new doc.defaultView.Event('change')); };
+const tick1 = (doc, el, on) => { el.checked = on; change(el); };
 
 test('The Build panel asks what to build and summarises it', () => {
   const { doc } = tauriPage({ builds: [] });
@@ -136,7 +136,7 @@ test('Choosing a title update package selects the update build', () => {
   const { doc } = tauriPage({ builds: [] });
   const title = doc.getElementById('buildTitleUpdate');
   title.value = '/isos/title-update';
-  title.dispatchEvent(new doc.defaultView.Event('change'));
+  change(title);
   assert.equal(doc.getElementById('optUpdate').checked, true);
 });
 
@@ -214,6 +214,8 @@ test('Missing build tools are listed with download links and block the build', a
   assert.equal(items.length, 3);
   assert.equal(items[0].className, 'miss');
   assert.equal(items[0].querySelector('a').href, 'https://example.test/python');
+  click(items[0].querySelector('a'));
+  assert.equal(calls.find(c => c.command === 'open_external').args.url, 'https://example.test/python');
   assert.equal(items[1].className, 'ok');
   click(doc.getElementById('startBuild'));
   await tick(); await tick();
@@ -254,7 +256,7 @@ test('Checking tools while winget runs does not offer a second install', async (
   assert.equal(doc.getElementById('recheckTools').disabled, true);
   click(doc.getElementById('recheckTools'));
   // A check started before the install, or by the CMake field, can still finish meanwhile.
-  doc.getElementById('buildCmake').dispatchEvent(new doc.defaultView.Event('change'));
+  change(doc.getElementById('buildCmake'));
   await tick(); await tick();
   assert.equal(doc.getElementById('wingetRow').hidden, true);
   click(doc.getElementById('installTools'));
@@ -414,4 +416,30 @@ test('Standalone skips a stable release that predates 0.16.0', async () => {
   await tick();
   assert.equal(p.doc.getElementById('versionRow').hidden, true);
   assert.equal(p.calls.find(c => c.command === 'check_build_tools').args.channel, 'development');
+});
+
+test('Shadow requests the converter for paired builds and selects the new renderer', async () => {
+  const report = { ...TOOLS_OK, converter: { installed: false } };
+  const { doc, click, calls, row } = tauriPage({ builds: [], settings: { updateInstalled: true },
+    responses: { check_build_tools: () => report,
+      start_build: () => [{ ...BUILDS[1], shadowExecutable: '/r/shadow/diablo3' }] } });
+  await tick();
+  const toggle = (id, value) => tick1(doc, doc.getElementById(id), value);
+  toggle('optExtras', false);
+  assert.ok(doc.getElementById('optShadow').disabled);
+  toggle('optExtras', true);
+  toggle('optShadow', true);
+  toggle('optBoth', true);
+  assert.match(doc.getElementById('toolList').textContent, /XenosRecomp/);
+  click(doc.getElementById('startBuild'));
+  await tick();
+  assert.match(doc.getElementById('sdkPrompt').textContent, /XenosRecomp/);
+  assert.ok(!calls.some(c => c.command === 'start_build'));
+  click(doc.getElementById('sdkYes'));
+  await tick(); await tick();
+  const request = calls.find(c => c.command === 'start_build').args.request;
+  assert.equal(request.shadow, true);
+  assert.equal(request.downloadSdk, true);
+  assert.deepEqual(Array.from(request.variants), ['base', 'update']);
+  assert.equal(row('Renderer').value, 'Shadow');
 });

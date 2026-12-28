@@ -16,16 +16,28 @@ Download the latest release from the [Releases](../../releases) page, extract th
 
 Detailed guides live in [`docs/`](docs/README.md): [building the game](docs/building-the-game.md) and [building the launcher](docs/building-the-launcher.md).
 
-Stock RexGlue 0.16.0 is a [Git submodule](third_party/rexglue-sdk).
+Upstream RexGlue 0.16.0 is a [Git submodule](third_party/rexglue-sdk).
 The first Linux build initializes it and its dependencies automatically when
-the SDK needs building. A regular clone is enough.
+the SDK needs building. The build applies [project patches](patches/rexglue-016)
+to a separate copy, including the controller keyboard for character names.
 
-On Linux or Windows, one command builds everything from your own disc image (and,
-optionally, the USA Title Update package). The current launcher requires `--rexglue-016` and supports game compilation on Linux. See [the 0.16.0 instructions](docs/building-the-game.md#linux-builds-with-rexglue-0160). The following command builds the older patched runtime:
+Linux game builds, the Tauri launcher and the Linux run script default to
+[RexGlue 0.16.0](docs/building-the-game.md#linux-builds-with-rexglue-0160).
+Build from your disc image, optionally adding `--title-update /path/to/title-update`.
+If the game is already staged in `game/`, omit `--iso`.
 
 ```sh
-python3 scripts/build_client.py --iso /path/to/disc.iso [--title-update /path/to/title-update]
+python3 scripts/build_client.py --iso /path/to/disc.iso
+python3 scripts/run_linux.py
 ```
+
+Build scripts automatically install playable files under `game/bin/`. The Linux
+launcher and run script prefer those copies. Keep the whole `game/` folder
+together when moving it. See [game installations](docs/building-the-game.md#game-installations)
+for filenames and variant selection.
+
+Windows and standalone macOS builds still use the patched SDK. On Linux,
+pass `--legacy-sdk` to both build and launch commands to use that runtime.
 
 The matching USA update can also be built separately; see the
 [title update setup](port/title_updates/update/README.md).
@@ -44,23 +56,19 @@ optional PC features), compiled without the Shadow renderer, so the launcher off
 
 The [Tauri release launcher](launcher/tauri/README.md) supports separate
 0.16.0 hosts and [combined Base and Update builds](docs/building-the-game.md#native-normal-and-extras-on-linux).
-The patched SDK options and profile controls below apply to older builds.
 
 ### Linux (Vulkan)
 
-The Linux integration shares this port's game application and imports the
-ReXGlue/Vulkan recomp work, including texture-color and object-lifetime fixes,
-audited function entries, GPU diagnostics, fullscreen and frame telemetry.
-It uses a separately pinned SDK and the unmodified USA Ultimate Evil Edition
-base disc.
+For a previously extracted disc, build and run directly with the default SDK.
 
 ```sh
 python3 scripts/build_linux.py --build-sdk --game-dir /path/to/extracted/disc
 python3 scripts/run_linux.py --game-dir /path/to/extracted/disc
 ```
 
-See [Linux build, diagnostics and integration notes](port/base/README.md) for
-requirements, reuse of an existing SDK, saves, and GPU selection.
+See [building the game](docs/building-the-game.md#linux-builds-with-rexglue-0160)
+for save directories, shared compilation, and Shadow. The
+[legacy Linux notes](port/base/README.md) cover the patched runtime and diagnostics.
 
 The [optional PC features](port/extra-features.md) add a saved
 resolution-scale setting and live window-mode selector to Options > Video, PC wording to the autosave

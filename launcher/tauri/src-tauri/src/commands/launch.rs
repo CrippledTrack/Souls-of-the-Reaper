@@ -10,8 +10,12 @@ use std::{
 };
 
 #[tauri::command]
-pub fn save_settings(host: tauri::State<Host>, settings: Settings) -> Result<(), Message> {
-    Ok(write_settings(&host.settings_file, &settings)?)
+pub fn save_settings(host: tauri::State<Host>, settings: Settings) -> Result<Vec<game::Build>, Message> {
+    write_settings(&host.settings_file, &settings)?;
+    let mut builds = host.discover();
+    game::prefer_staged(&mut builds, host.platform, &settings, &host.defaults);
+    *host.builds.lock().unwrap() = builds.clone();
+    Ok(builds)
 }
 
 /// Grants the game the foreground; Windows otherwise opens it behind the
@@ -70,13 +74,14 @@ pub async fn launch_game(
 
     let stdio_log = user.join("launcher-stdio.log");
     let output = fs::File::create(&stdio_log).map_err(|e| e.to_string())?;
-    let mut child = Command::new(&build.executable)
+    let executable = options.executable(&build)?;
+    let mut child = Command::new(executable)
         .args(&args)
-        .current_dir(build.executable.parent().unwrap())
+        .current_dir(executable.parent().unwrap())
         .stdout(Stdio::from(output.try_clone().map_err(|e| e.to_string())?))
         .stderr(Stdio::from(output))
         .spawn()
-        .map_err(|e| msg!("err.launch.start", program = build.executable.display(), detail = e))?;
+        .map_err(|e| msg!("err.launch.start", program = executable.display(), detail = e))?;
     allow_foreground(child.id());
     let exited = tauri::async_runtime::spawn_blocking(move || {
         let deadline = Instant::now() + Duration::from_millis(1500);

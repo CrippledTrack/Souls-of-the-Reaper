@@ -1,4 +1,4 @@
-"""Tests for the stock SDK path. No game assets or SDK checkout required."""
+"""Tests for the 0.16 SDK path. No game assets or SDK checkout required."""
 import argparse
 import json
 import os
@@ -46,7 +46,7 @@ class RexGlueBasicTests(unittest.TestCase):
         dep, sdk, parent, root = (self.root / p for p in ("dep", "sdk", "parent", "fresh clone"))
         for repo in (dep, sdk, parent):
             run("git", "init", repo)
-        (dep / "data").write_text("original")
+        (dep / "data").write_text("original\n")
         commit(dep)
         run("git", "-C", sdk, "submodule", "add", dep, "nested")
         revision = commit(sdk)
@@ -62,7 +62,26 @@ class RexGlueBasicTests(unittest.TestCase):
             basic.prepare_sdk(source, pinned, run)
             basic.prepare_sdk(source, pinned, lambda *args: self.fail(f"Unexpected update: {args}"))
             data = source / "nested/data"
-            self.assertEqual(data.read_text(), "original")
+            self.assertEqual(data.read_text(), "original\n")
+            with patch.object(basic, "PATCH_DIR", root):
+                fix = root / "01.patch"
+                fix.write_text("--- a/nested/data\n+++ b/nested/data\n@@ -1 +1 @@\n-original\n+patched\n")
+                workspace = root / "out"
+                patches = basic.build_identity()["patches"]
+                staged = basic.stage_sdk(source, workspace, patches)
+                self.assertFalse((staged / "nested/.git").exists())
+                self.assertEqual((staged / "nested/data").read_text(), "patched\n")
+                timestamp = (staged / "nested/data").stat().st_mtime_ns
+                basic.stage_sdk(source, workspace, patches)
+                self.assertEqual((staged / "nested/data").stat().st_mtime_ns, timestamp)
+                fix.write_text("bad patch")
+                self.assertNotEqual(patches, basic.build_identity()["patches"])
+                with self.assertRaisesRegex(ValueError, "Cannot apply 01.patch"):
+                    basic.stage_sdk(source, workspace, basic.build_identity()["patches"])
+                self.assertEqual((staged / "nested/data").read_text(), "patched\n")
+                basic.stage_sdk(source, workspace, {})
+                self.assertEqual((staged / "nested/data").read_text(), "original\n")
+                self.assertEqual(run("git", "-C", source, "status", "--porcelain"), "")
             data.write_text("local edit")
             with self.assertRaisesRegex(ValueError, "Local changes"):
                 basic.prepare_sdk(source, pinned, run)
@@ -91,13 +110,13 @@ class RexGlueBasicTests(unittest.TestCase):
 
     def test_launcher_sdk_report_omits_converter(self):
         with patch.object(build_client, "HOST", "linux"), patch("builtins.print") as output:
-            build_client.main(["--rexglue-016", "--print-sdk-status"])
+            build_client.main(["--print-sdk-status"])
         status = json.loads(output.call_args.args[0])
         self.assertEqual(status["commit"], basic.lock()["commit"])
         self.assertNotIn("converter", status)
 
     def test_sdk_identity_is_separate(self):
-        args = argparse.Namespace(rexglue_016=True, sdk_prefix=self.root)
+        args = argparse.Namespace(legacy_sdk=False, sdk_prefix=self.root)
         with patch.object(basic, "PREFIX", self.root), patch.object(build_client, "WINDOWS", False):
             self.assertEqual(build_client.sdk_state(args), "missing")
             (self.root / "bin").mkdir()
@@ -105,6 +124,8 @@ class RexGlueBasicTests(unittest.TestCase):
             self.assertEqual(build_client.sdk_state(args), "stale")
             stamp = self.root / build_client.sdk_patches.STAMP
             stamp.write_text(json.dumps(basic.lock()))
+            self.assertEqual(build_client.sdk_state(args), "stale")
+            stamp.write_text(json.dumps(basic.build_identity()))
             self.assertEqual(build_client.sdk_state(args), "current")
             stamp.write_text(json.dumps(build_client.sdk_patches.lock()))
             self.assertEqual(build_client.sdk_state(args), "stale")
@@ -125,7 +146,7 @@ class RexGlueBasicTests(unittest.TestCase):
         self.assertNotIn("--runtime.title_memory_mb=0", update)
 
     def test_normal_and_extras_share_a_host_and_only_extras_loads_saved_options(self):
-        args = argparse.Namespace(basic=False, rexglue_016=True, extra_features=False,
+        args = argparse.Namespace(basic=False, legacy_sdk=False, extra_features=False,
                                   plain=False, game_dir=self.game, state_dir=self.root,
                                   title_update=None, probe=False, render_smoke=False)
         (self.root / "pc-settings.ini").write_text("window_mode=1\nrender_scale=2\n")
@@ -145,9 +166,48 @@ class RexGlueBasicTests(unittest.TestCase):
         args.plain = True
         self.assertEqual(Path(run_linux.launch_command(args, [])[0]), basic.build_dir(False) / "diablo3")
 
+    def test_shadow_selects_converter_and_separate_host(self):
+        with patch.object(build_client, "HOST", "linux"), patch("builtins.print") as output, \
+                patch.object(build_client, "converter_state", return_value="missing"):
+            build_client.main(["--shadow", "--print-sdk-status"])
+        status = json.loads(output.call_args.args[0])
+        self.assertEqual(status["commit"], basic.lock()["commit"])
+        self.assertEqual(status["converter"]["state"], "missing")
+        args = argparse.Namespace(shadow=True, legacy_sdk=False, game_dir=self.game,
+                                  game_dir_update=None, sdk_prefix=self.root, jobs=2,
+                                  cmake="cmake", regenerate=False)
+        with patch.object(build_client, "WINDOWS", False), patch.object(build_client, "MACOS", False), \
+                patch.object(build_client, "run") as run:
+            build_client.build_variant(args, "update")
+        self.assertIn("--shadow", run.call_args.args)
+        self.assertEqual(build_client.variant_build_dir(args, "update"), basic.build_dir(True) / "shadow")
+
+    def test_shadow_renderer_modes_and_saved_scale(self):
+        args = argparse.Namespace(basic=False, legacy_sdk=False, extra_features=True, shadow=True,
+                                  plain=False, game_dir=self.game, state_dir=self.root,
+                                  title_update=None, probe=False, render_smoke=False)
+        (self.root / "pc-settings.ini").write_text("render_scale=2\n")
+        solo = run_linux.launch_command(args, [])
+        self.assertEqual(Path(solo[0]), basic.shadow_host_dir(False) / "diablo3")
+        self.assertIn("--gpu.driver=null", solo)
+        self.assertIn("--shadow.renderer_only=true", solo)
+        self.assertIn("--shadow.render_height=1440", solo)
+        self.assertNotIn("--gpu.resolution_scale_x=2", solo)
+        args.shadow_side_by_side = True
+        args.title_update = "usa"
+        (self.game / "update").mkdir(parents=True)
+        (self.game / "update/Default.xex").touch()
+        side = run_linux.launch_command(args, ["--shadow.render_height=1080"])
+        self.assertEqual(Path(side[0]), basic.shadow_host_dir(True) / "diablo3")
+        self.assertIn("--gpu.driver=vulkan", side)
+        self.assertIn("--shadow.renderer=true", side)
+        self.assertIn("--gpu.resolution_scale_x=2", side)
+        self.assertIn("--shadow.render_height=1080", side)
+        self.assertNotIn("--shadow.render_height=1440", side)
+
     def test_force_codegen_once_per_title_in_either_host_order(self):
         args = argparse.Namespace(game_dir=self.game, game_dir_update=None, sdk_prefix=self.root, jobs=2,
-                                  cmake="cmake", rexglue_016=True, regenerate=True)
+                                  cmake="cmake", legacy_sdk=False, regenerate=True)
         with patch.object(build_client, "WINDOWS", False), patch.object(build_client, "MACOS", False), \
                 patch.object(build_client, "run") as run:
             for variant in ("base-plain", "update", "base", "update-plain"):
@@ -164,9 +224,34 @@ class RexGlueBasicTests(unittest.TestCase):
                 patch.object(build_client, "converter_state", side_effect=AssertionError), \
                 patch.object(build_client.codegen_title_update, "stamp_current", side_effect=AssertionError), \
                 patch.object(build_client, "run") as run:
-            build_client.main(["--rexglue-016", "--variants", "base,update", "--no-sdk-download"])
+            build_client.main(["--variants", "base,update", "--no-sdk-download"])
         self.assertEqual(run.call_count, 2)
         for call in run.call_args_list:
-            self.assertIn("--rexglue-016", call.args)
+            self.assertNotIn("--legacy-sdk", call.args)
             self.assertNotIn("--basic", call.args)
             self.assertNotIn("--no-extra-features", call.args)
+
+    def test_linux_launch_defaults_to_stock_host_and_separate_saves(self):
+        for flags, folder, saves in [
+            ([], "linux-basic-016/normal", "souls-of-the-reaper-normal-016"),
+            (["--basic"], "linux-basic-016", "souls-of-the-reaper-basic-016"),
+            (["--legacy-sdk"], "linux-amd64-relwithdebinfo", "souls-of-the-reaper"),
+        ]:
+            with self.subTest(flags=flags), patch.object(sys, "argv", ["run_linux.py", "--game-dir", str(self.game), *flags]), \
+                    patch.dict(os.environ, XDG_DATA_HOME=str(self.root)), \
+                    patch.object(run_linux, "launch_command", wraps=run_linux.launch_command) as launch, \
+                    patch.object(Path, "is_file", return_value=False), patch("sys.stderr"), \
+                    self.assertRaises(SystemExit):
+                run_linux.main()
+            args, extra = launch.call_args.args
+            command = run_linux.launch_command(args, extra)
+            self.assertEqual(Path(command[0]), basic.ROOT / "port/out/build" / folder / "diablo3")
+            self.assertEqual(args.state_dir, self.root / saves)
+            self.assertEqual("--runtime.title_memory_mb=0" in command, not args.legacy_sdk)
+
+    def test_legacy_rejects_stock_only_modes(self):
+        for mode in ["--native-variants", "--shared-guest", "--shadow"]:
+            with patch.object(build_client, "HOST", "linux"), patch("sys.stderr"), \
+                    self.assertRaises(SystemExit) as error:
+                build_client.main(["--legacy-sdk", mode, "--print-sdk-status"])
+            self.assertEqual(error.exception.code, 2)

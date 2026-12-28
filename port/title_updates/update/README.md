@@ -3,8 +3,7 @@
 This build targets the verified update for title `394F07D4`, media `38E299CD`.
 The package version is `2`; the executable changes from `0x2` to `0x202`
 (displayed by ReXGlue as `0.0.2.2`). Native compilation does not establish
-gameplay compatibility. On multi-GPU systems, pass `--vulkan_device=N` to
-select the GPU.
+gameplay compatibility.
 
 | Input | SHA-256 |
 | --- | --- |
@@ -28,6 +27,17 @@ Saves stay separate either way.
 
 ## Linux build and launch
 
+With both titles staged, use the default RexGlue 0.16.0 SDK.
+
+```sh
+python3 scripts/build_client.py --variants update
+python3 scripts/run_linux.py --title-update usa
+```
+
+For GPU selection pass `--gpu.vulkan.device=1` at launch.
+
+### Legacy Linux runtime
+
 Stage the update with the staging command below. By default this creates the
 `game/update/` overlay described above; a separate disc directory (the older
 layout) is also supported, and the examples below use one. The original disc and
@@ -37,11 +47,11 @@ output hashes and verified source compatibility.
 Build and run from the Souls of the Reaper repository:
 
 ```sh
-python3 scripts/build_linux.py --title-update usa \
+python3 scripts/build_linux.py --legacy-sdk --title-update usa \
   --sdk-prefix /path/to/rexglue-install \
   --game-dir /path/to/updated-disc \
   --cmake /path/to/cmake
-python3 scripts/run_linux.py --title-update usa --vulkan_device=1 \
+python3 scripts/run_linux.py --legacy-sdk --title-update usa --vulkan_device=1 \
   --game-dir /path/to/updated-disc
 ```
 

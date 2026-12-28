@@ -25,12 +25,24 @@ pub struct GameOptions {
     /// "xbox" or absent keeps the game's Xbox prompts.
     #[serde(default)]
     pub glyphs: String,
-    /// Windows renderer: "d3d12" (also when absent) or "vulkan". Linux and macOS are always Vulkan.
+    /// Windows supports D3D12 or Vulkan. Linux can also run Shadow alone or alongside Vulkan.
     #[serde(default)]
     pub backend: String,
     /// Linux display server, filled from the saved settings (the page does not send it).
     #[serde(default)]
     pub video_driver: String,
+}
+
+impl GameOptions {
+    pub fn executable<'a>(&self, build: &'a Build) -> Result<&'a Path, Message> {
+        if matches!(self.backend.as_str(), "shadow" | "compare") {
+            return build.shadow_executable.as_deref().ok_or(msg!("err.option.renderer"));
+        }
+        if build.shadow_executable.as_ref() == Some(&build.executable) {
+            return Err(msg!("err.option.renderer"));
+        }
+        Ok(&build.executable)
+    }
 }
 
 fn saved_option(user: &Path, key: &str, fallback: &str, max: u32) -> Option<u32> {
@@ -91,7 +103,19 @@ pub fn launch_arguments(
     } else {
         args.push("--title.entry=Default.xex".into());
     }
-    if platform == Platform::Windows && options.backend != "vulkan" {
+    let shadow = options.backend == "shadow";
+    let compare = options.backend == "compare";
+    if shadow || compare {
+        if platform != Platform::Linux || build.basic || build.shadow_executable.is_none() {
+            return Err(msg!("err.option.renderer"));
+        }
+        if vulkan_device >= 0 {
+            args.push(format!("--shadow.device={vulkan_device}"));
+        }
+    }
+    if shadow {
+        args.extend(["--gpu.driver=null".into(), "--shadow.renderer_only=true".into()]);
+    } else if platform == Platform::Windows && options.backend != "vulkan" {
         if !["", "d3d12"].contains(&options.backend.as_str()) {
             return Err(msg!("err.option.renderer"));
         }
@@ -103,6 +127,9 @@ pub fn launch_arguments(
     } else {
         if !["fsi", "fbo"].contains(&options.vk_path.as_str()) {
             return Err(msg!("err.option.vulkanPath"));
+        }
+        if compare {
+            args.push("--shadow.renderer=true".into());
         }
         args.push("--gpu.driver=vulkan".into());
         args.push(format!("--gpu.vulkan.render_target_path={}", options.vk_path));
@@ -131,7 +158,10 @@ pub fn launch_arguments(
             fullscreen = saved_option(user, "window_mode", "pc-window-mode.txt", 2).map(|m| m == 2);
         }
     }
-    if scale > 0 {
+    if scale > 0 && (shadow || compare) {
+        args.push(format!("--shadow.render_height={}", 720 * scale));
+    }
+    if scale > 0 && !shadow {
         args.push(format!("--gpu.resolution_scale_x={scale}"));
         args.push(format!("--gpu.resolution_scale_y={scale}"));
     }
@@ -217,5 +247,33 @@ mod tests {
         ] {
             assert!(launch_arguments(Platform::Linux, &build(false, false), dir, dir, &o, -1).is_err());
         }
+    }
+
+    #[test]
+    fn shadow_routes_the_executable_scale_and_device() {
+        let dir = scratch("shadow args");
+        fs::write(dir.join("pc-settings.ini"), "render_scale=2").unwrap();
+        let mut host = build(true, true);
+        let mut opts = GameOptions { backend: "shadow".into(), res_scale: 0, ..options() };
+        assert!(opts.executable(&host).is_err());
+        host.shadow_executable = Some(dir.join("shadow/diablo3"));
+        assert_eq!(opts.executable(&host).unwrap(), dir.join("shadow/diablo3"));
+        let args = launch_arguments(Platform::Linux, &host, &dir, &dir, &opts, 2).unwrap();
+        for flag in ["--shadow.renderer_only=true", "--gpu.driver=null", "--shadow.device=2",
+                     "--shadow.render_height=1440", "--pc.extra_features=true"] {
+            assert!(args.contains(&flag.to_string()));
+        }
+        assert!(!args.iter().any(|s| s.starts_with("--gpu.vulkan.") || s.starts_with("--gpu.resolution")));
+        opts.backend = "compare".into();
+        let args = launch_arguments(Platform::Linux, &host, &dir, &dir, &opts, 2).unwrap();
+        for flag in ["--shadow.renderer=true", "--gpu.driver=vulkan", "--gpu.vulkan.device=2",
+                     "--shadow.device=2", "--shadow.render_height=1440", "--gpu.resolution_scale_x=2"] {
+            assert!(args.contains(&flag.to_string()));
+        }
+        assert!(launch_arguments(Platform::Windows, &host, &dir, &dir, &opts, -1).is_err());
+        opts.backend = "vulkan".into();
+        assert_eq!(opts.executable(&host).unwrap(), host.executable);
+        host.shadow_executable = Some(host.executable.clone());
+        assert!(opts.executable(&host).is_err());
     }
 }

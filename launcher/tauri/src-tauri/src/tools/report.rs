@@ -43,6 +43,7 @@ pub struct Sources {
 pub struct ToolReport {
     pub tools: Vec<Tool>,
     pub sdk: Sdk,
+    pub converter: Option<Sdk>,
     /// Set by the host when the sources are missing; detect() leaves it empty.
     pub sources: Option<Sources>,
     /// Problems that do not block Build but may make it fail later.

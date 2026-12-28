@@ -34,6 +34,7 @@
 .panel fieldset input{display:inline;width:auto;margin:0}
 .panel fieldset label[hidden]{display:none}
 .panel button:disabled{opacity:.45;cursor:default}
+#buildList{max-height:110px;overflow-y:auto}
 #buildStep{min-height:14px;margin:8px 0 4px;color:#e2d7bd}
 #buildLog{max-height:150px;overflow-y:auto;padding:6px;background:rgba(0,0,0,.35)}
 #buildLog:empty{display:none}

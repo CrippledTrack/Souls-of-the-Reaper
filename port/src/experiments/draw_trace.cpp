@@ -10,8 +10,12 @@
 #include "experiments/guest_addresses.h"
 #include "shadow_renderer.h"
 
+#ifdef SOULS_SHADOW_016
+#include "stock/settings.h"
+#else
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -118,14 +122,14 @@ void EndFrame() {
 // The other Draw* variants (see RENDERING.md). The game has been seen drawing through
 // sub_82D621B0 (indexed) and sub_82D61D98 (non-indexed), which the Vulkan renderer captures;
 // the rest are reported the first time each is called, since it would miss what they draw.
-constexpr bool IsUncapturedDrawVariant(uint32_t address) {
+static constexpr bool IsUncapturedDrawVariant(uint32_t address) {
   for (const uint32_t variant : {D3_DRAW_VARIANTS})
     if (address == variant)
       return true;
   return false;
 }
 
-void NoteUncapturedDraw(uint32_t address, uint32_t lr, std::atomic<bool> &reported) {
+static void NoteUncapturedDraw(uint32_t address, uint32_t lr, std::atomic<bool> &reported) {
   if (!reported.exchange(true, std::memory_order_relaxed))
     REXLOG_WARN("Draw variant sub_{:08X} called (lr={:#x}); the Vulkan renderer does not "
                 "capture it yet",
@@ -133,14 +137,14 @@ void NoteUncapturedDraw(uint32_t address, uint32_t lr, std::atomic<bool> &report
 }
 
 #define RANGE_HOOK(address, index)                                       \
-  DECLARE_REX_FUNC(sub_##address);                                       \
-  extern "C" void sub_##address(PPCContext &ctx, uint8_t *base) {        \
+  D3_DECLARE(address);                                                   \
+  D3_HOOK(address) {                                                     \
     if constexpr (IsUncapturedDrawVariant(0x##address)) {                \
       static std::atomic<bool> reported{false};                          \
       NoteUncapturedDraw(0x##address, uint32_t(ctx.lr), reported);       \
     }                                                                    \
     Record(index, ctx);                                                  \
-    __imp__sub_##address(ctx, base);                                     \
+    D3_ORIGINAL(address)(ctx, base);                                     \
   }
 #include D3_RANGE_HOOKS
 #undef RANGE_HOOK

@@ -1,4 +1,6 @@
-# Linux integration
+# Legacy Linux integration
+
+For the default RexGlue 0.16.0 game build, see [building the game](../../docs/building-the-game.md#linux-builds-with-rexglue-0160). These notes cover the patched SDK.
 
 This path combines the shared Souls of the Reaper application and cache/kernel
 overrides with the ReXGlue Vulkan work from the D3 recompilation investigation. It targets
@@ -26,7 +28,7 @@ The simplest route is one command from your disc image (the
 [launcher](../../launcher/tauri/README.md#build-the-game) runs the same script):
 
 ```sh
-python3 scripts/build_client.py --iso /path/to/disc.iso \
+python3 scripts/build_client.py --legacy-sdk --iso /path/to/disc.iso \
   [--title-update /path/to/title-update] [--variants base,update,base-plain,update-plain]
 ```
 
@@ -42,8 +44,8 @@ The individual steps remain available:
 python3 scripts/extract_disc.py /path/to/disc.iso game
 
 # Clone the pinned SDK, apply Linux fixes, build/install it, generate and build the game.
-python3 scripts/build_linux.py --build-sdk
-python3 scripts/run_linux.py
+python3 scripts/build_linux.py --legacy-sdk --build-sdk
+python3 scripts/run_linux.py --legacy-sdk
 ```
 
 The SDK commit is recorded in [rexglue.lock.json](rexglue.lock.json).
@@ -54,10 +56,10 @@ the Windows SDK patch was authored for another SDK revision.
 Existing disc files and an installed SDK can be used without copying gigabytes:
 
 ```sh
-python3 scripts/build_linux.py \
+python3 scripts/build_linux.py --legacy-sdk \
   --sdk-prefix /path/to/installed/sdk \
   --game-dir /path/to/extracted/disc
-python3 scripts/run_linux.py --game-dir /path/to/extracted/disc --vulkan_device=1
+python3 scripts/run_linux.py --legacy-sdk --game-dir /path/to/extracted/disc --vulkan_device=1
 ```
 
 An existing SDK prefix must contain the fixes below; the build script cannot
@@ -92,7 +94,7 @@ stable device-slot assignment, rather than Windows' first-input player assignmen
 Mouse input is disabled by default; opt in with:
 
 ```sh
-python3 scripts/run_linux.py --mnk_mouse=true
+python3 scripts/run_linux.py --legacy-sdk --mnk_mouse=true
 ```
 
 This enables mouse right-stick movement, left/right clicks = RT/LT, and middle

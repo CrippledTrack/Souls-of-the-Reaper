@@ -46,7 +46,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             stable_tag: stable.tag.clone(),
             development: info.fetchable().then(|| tree(&info.commit)).flatten(),
         });
-    let builds = host::discover(platform, &launcher_dir, &search, fetched.as_ref());
+    let mut builds = host::discover(platform, &launcher_dir, &search, fetched.as_ref());
     // Source checkouts keep game folders at the repository root; installs
     // keep them beside the launcher, or with the fetched sources when those
     // went to the per-user folder because the launcher's is read-only. Both
@@ -63,6 +63,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let defaults = game::default_folders(platform, &base, &user_base);
     let settings_file = app.path().app_config_dir()?.join("launcher.json");
     let mut settings = load_settings(&settings_file);
+    game::prefer_staged(&mut builds, platform, &settings, &defaults);
     if settings.ui_state.is_null() {
         // Extras builds start on their in-game resolution and window mode.
         settings.ui_state = serde_json::json!({ "res": -1, "display": -1 });

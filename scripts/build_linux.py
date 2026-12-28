@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the shared port with the pinned Linux Vulkan SDK."""
+"""Build the Linux game with RexGlue 0.16.0 by default."""
 import argparse
 import hashlib
 import pathlib
@@ -8,7 +8,9 @@ import subprocess
 
 from codegen_title_update import generate
 import build_profiles
+import game_bin
 import rexglue_basic
+import shader_converter
 from sdk_patches import (apply_common_patches, apply_linux_patches, apply_profile_patches, checkout_pinned_sdk,
                          clear_stamp, write_stamp)
 from title_updates import DISC_SHA256, USA_UPDATE_SHA256, update_layout
@@ -21,7 +23,7 @@ def run(*args):
 
 
 def build_sdk(args, cmake):
-    if getattr(args, "rexglue_016", False):
+    if not args.legacy_sdk:
         return rexglue_basic.build_sdk(args, cmake, run)
     sdk = args.sdk_source
     lock = checkout_pinned_sdk(sdk, run)
@@ -54,33 +56,40 @@ def build_sdk(args, cmake):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--build-sdk", action="store_true", help="Clone, patch, build and install the pinned SDK")
+    parser.add_argument("--build-sdk", action="store_true", help="Build and install the pinned SDK")
     parser.add_argument("--profile", choices=sorted(build_profiles.PROFILES), default="normal",
                         help="Build profile (scripts/build_profiles.py); a non-normal profile builds into its "
                              "own suffixed build folder")
     parser.add_argument("--sdk-source", type=pathlib.Path,
-                        help="SDK checkout (stock 0.16 uses third_party/rexglue-sdk, patched builds use tools/)")
-    parser.add_argument("--sdk-prefix", type=pathlib.Path, help="SDK install (default: the profile's, under tools/)")
+                        help="SDK checkout (0.16 uses third_party/rexglue-sdk, legacy builds use tools/)")
+    parser.add_argument("--sdk-prefix", type=pathlib.Path, help="SDK install (default: tools/rex016-install)")
     parser.add_argument("--game-dir", type=pathlib.Path, default=ROOT / "game")
     parser.add_argument("--title-update", choices=["usa"], help="Build the verified USA update executable separately")
     parser.add_argument("--probe", action="store_true", help="Build asset-free GPU and rendering diagnostics")
     parser.add_argument("--no-extra-features", dest="plain", action="store_true",
-                        help="Compile without the optional PC features (separate -plain directory). "
-                             "By default they are built in and switched on at launch with --extra_features")
+                        help="Compile without the optional PC features (Basic host on 0.16). "
+                             "By default they are built in and switched on at launch with --extra-features")
     parser.add_argument("--extra-features", action="store_true", help=argparse.SUPPRESS)  # now the default
     parser.add_argument("--basic", action="store_true",
                         help="Basic build: the game without the optional PC features or the Shadow renderer "
                              "(implies --no-extra-features)")
-    parser.add_argument("--rexglue-016", action="store_true",
-                        help="Use stock RexGlue 0.16.0 without Shadow (SDK-managed codegen)")
-    parser.add_argument("--codegen-only", action="store_true", help="Only generate the stock SDK guest sources")
+    parser.add_argument("--legacy-sdk", action="store_true",
+                        help="Use the older patched SDK instead of RexGlue 0.16.0 (automatic for --probe)")
+    parser.add_argument("--shadow", action="store_true", help="Build the experimental RexGlue 0.16 Vulkan host")
+    parser.add_argument("--codegen-only", action="store_true", help="Only generate the 0.16 SDK guest sources")
     parser.add_argument("--regenerate", action="store_true", help="Force RexGlue 0.16.0 codegen")
     parser.add_argument("--skip-codegen", action="store_true", help="Reuse previously generated Linux sources")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--cmake", default="cmake")
     args = parser.parse_args()
-    if args.codegen_only and not args.rexglue_016:
-        parser.error("--codegen-only requires --rexglue-016")
+    args.legacy_sdk = args.legacy_sdk or args.probe
+    if args.legacy_sdk and (args.shadow or args.codegen_only or args.regenerate):
+        parser.error("--shadow, --codegen-only and --regenerate require RexGlue 0.16")
+    if args.shadow:
+        if args.basic or args.plain or args.probe or args.codegen_only:
+            parser.error("--shadow needs a normal game host")
+        if shader_converter.state() != "current":
+            parser.error("Build XenosRecomp first with scripts/build_client.py --shadow")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.title_update and args.probe:
@@ -90,9 +99,9 @@ def main():
     profile = build_profiles.get(args.profile)
     if args.probe and profile.id != "normal":
         parser.error("--profile cannot be combined with --probe")
-    if args.rexglue_016:
-        if args.probe or args.skip_codegen or profile.id != "normal":
-            parser.error("--rexglue-016 requires a game build, normal profile and SDK-managed codegen")
+    if not args.legacy_sdk:
+        if args.skip_codegen or profile.id != "normal":
+            parser.error("--skip-codegen and non-normal profiles require --legacy-sdk")
         source, prefix = rexglue_basic.SOURCE, rexglue_basic.PREFIX
     else:
         source, prefix = profile.sdk_paths("linux")
@@ -107,6 +116,8 @@ def main():
             build_sdk(args, cmake)
         if not (args.sdk_prefix / "bin/rexglue").is_file():
             raise ValueError("SDK not installed; use --build-sdk or --sdk-prefix /path/to/installed/sdk")
+        if not args.legacy_sdk and not rexglue_basic.install_current(args.sdk_prefix):
+            raise ValueError("RexGlue revision or patches changed. Rebuild with --build-sdk.")
         if args.probe:
             source, build = ROOT / "port/probe", ROOT / "port/out/build/linux-probe"
         else:
@@ -114,7 +125,7 @@ def main():
             expected = USA_UPDATE_SHA256 if args.title_update else DISC_SHA256
             if not xex.is_file() or hashlib.sha256(xex.read_bytes()).hexdigest() != expected:
                 raise ValueError(f"Default.xex missing or SHA-256 mismatch for {args.title_update or 'base-disc'} build")
-            if args.rexglue_016:
+            if not args.legacy_sdk:
                 update = bool(args.title_update)
                 rexglue_basic.write_manifest(args.game_dir, xex, update, args.regenerate)
                 source, build = rexglue_basic.PROJECT, rexglue_basic.build_dir(update)
@@ -127,9 +138,10 @@ def main():
             f"-DSOULS_ENABLE_EXTRA_FEATURES={'ON' if args.extra_features else 'OFF'}",
             f"-DSOULS_TITLE_UPDATE={'ON' if args.title_update else 'OFF'}",
             f"-DSOULS_BASIC={'ON' if args.basic else 'OFF'}"]
-        if args.rexglue_016:
+        if not args.legacy_sdk:
             feature_options = [f"-DSOULS_ENABLE_EXTRA_FEATURES={'ON' if args.extra_features else 'OFF'}",
                                f"-DSOULS_TITLE_UPDATE={'ON' if args.title_update else 'OFF'}",
+                               f"-DSOULS_SHADOW_016={'ON' if args.shadow else 'OFF'}",
                                "-DREXGLUE_RECOMP_OPTIMIZATION=O1", "-DREXGLUE_RECOMP_DEBUG_INFO=none",
                                f"-Drexglue_DIR={args.sdk_prefix / 'lib/cmake/rexglue'}"]
         if args.extra_features:
@@ -143,10 +155,20 @@ def main():
             "-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DCMAKE_CXX_COMPILER=clang++",
             "-DCMAKE_CXX_FLAGS=-march=x86-64-v2", f"-DCMAKE_PREFIX_PATH={args.sdk_prefix}",
             f"-DCMAKE_EXE_LINKER_FLAGS={linker}", *feature_options)
-        target = ["--target", "diablo3_pc" if args.extra_features else "diablo3"] if args.rexglue_016 else []
+        target = ["--target", "diablo3_pc" if args.extra_features else "diablo3"] if not args.legacy_sdk else []
+        if args.shadow:
+            target = ["--target", "diablo3_shadow"]
         if args.codegen_only:
             target = ["--target", "update_codegen" if args.title_update else "base_codegen"]
         run(cmake, "--build", build, *target, "--parallel", args.jobs)
+        if args.shadow:
+            rexglue_basic.stage_shadow(build / "shadow")
+        if args.legacy_sdk and not args.probe:
+            game_bin.stage_legacy(build, args.game_dir, "linux-x64", args.basic)
+        if not args.legacy_sdk and not args.codegen_only:
+            mode = "shadow" if args.shadow else "basic" if args.plain else "normal"
+            host = build / "shadow" if args.shadow else rexglue_basic.host_dir(update, args.plain)
+            game_bin.stage(host, args.game_dir, "update" if update else "base", False, mode)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Linux build failed: {error}\n")
 

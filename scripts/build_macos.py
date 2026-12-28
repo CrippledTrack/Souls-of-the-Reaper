@@ -12,6 +12,7 @@ import shutil
 import subprocess
 
 import build_profiles
+import game_bin
 from codegen_title_update import generate
 from sdk_patches import (apply_common_patches, apply_linux_patches, apply_profile_patches, checkout_pinned_sdk,
                          clear_stamp, write_stamp)
@@ -126,6 +127,8 @@ def main():
             f"-DCMAKE_OSX_ARCHITECTURES={args.arch}", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3",
             f"-DCMAKE_CXX_FLAGS={flags}", f"-DCMAKE_PREFIX_PATH={args.sdk_prefix}", *feature_options)
         run(cmake, "--build", build, "--parallel", args.jobs)
+        if not args.probe:
+            game_bin.stage_legacy(build, args.game_dir, f"macos-{args.arch}", args.basic)
         print(f"Built: {build}")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"macOS build failed: {error}\n")

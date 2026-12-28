@@ -1,7 +1,7 @@
 // Locale files and the page's translated text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { LOCALES, createI18n, describe } from '../src/js/i18n.js';
 import { LANGS } from '../src/js/languages.js';
 import { tick, tauriPage } from './harness.mjs';
@@ -23,13 +23,12 @@ test('Every game language shows an existing locale', () => {
 });
 
 test('Every key in the page markup exists in en.js', () => {
-  const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
-  const keys = [
-    ...[...html.matchAll(/data-i18n(?:-html)?="([^"]+)"/g)].map(m => m[1]),
-    ...[...html.matchAll(/data-i18n-attr="([^"]+)"/g)].flatMap(m => m[1].split(';').map(pair => pair.split(':')[1])),
-  ];
+  const dir = new URL('../src/components/', import.meta.url);
+  const html = ['../App.svelte', ...readdirSync(dir).filter(f => f.endsWith('.svelte'))]
+    .map(file => readFileSync(new URL(file, dir), 'utf8')).join('\n');
+  const keys = [...html.matchAll(/\bt\('([^']+)'/g)].map(m => m[1]);
   assert.ok(keys.length > 30);
-  for (const key of keys) assert.ok(key in en, `index.html uses ${key}, which en.js lacks`);
+  for (const key of keys) assert.ok(key in en, `Svelte markup uses ${key}, which en.js lacks`);
 });
 
 test('Missing keys fall back to English and placeholders are filled', () => {

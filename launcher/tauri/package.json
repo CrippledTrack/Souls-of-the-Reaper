@@ -7,12 +7,18 @@
     "icons": "tauri icon icon.svg --output src-tauri/icons",
     "dev": "npm run icons && tauri dev",
     "build": "npm run icons && tauri build --no-bundle",
-    "check": "tsc -p .",
-    "test": "tsc -p . && node --test \"test/*.test.mjs\""
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "npm run check && vite build --mode test && node --test \"test/*.test.mjs\"",
+    "dev:web": "vite",
+    "build:web": "vite build"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^6.2.4",
     "@tauri-apps/cli": "^2",
     "jsdom": "^29.1.1",
-    "typescript": "^5.9.3"
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
   }
 }

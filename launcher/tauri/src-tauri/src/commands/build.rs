@@ -112,7 +112,11 @@ pub async fn start_build(
     }
     let python = tool_path("python").unwrap_or_default();
     let report = if fetch { tools::detect(host.platform, &repo, &request.cmake) } else { report };
-    if !report.sdk.installed && !request.download_sdk {
+    if request.shadow && !repo.join("port/basic/shadow.cmake").is_file() {
+        return Err(msg!("err.build.shadowUnavailable"));
+    }
+    let needs_converter = request.shadow && !report.converter.as_ref().is_some_and(|c| c.installed);
+    if (!report.sdk.installed || needs_converter) && !request.download_sdk {
         return Err(msg!("err.build.sdkNotApproved"));
     }
     if claim.cancelled() {
@@ -126,6 +130,7 @@ pub async fn start_build(
         .args(&args)
         .current_dir(&repo)
         .env("PYTHONUNBUFFERED", "1")
+        .env("SOTR_BUILD_CHANNEL", if host.repo.is_none() && request.channel == crate::host::DEVELOPMENT { "development" } else { "stable" })
         .envs(tools::PYTHON_UTF8)
         // The SDK checkout and the update patch tool are fetched with git too.
         .envs(sources::GIT_NO_PROMPT)
@@ -176,7 +181,12 @@ pub async fn start_build(
         let reason = tail.iter().rev().find(|l| l.starts_with("Build failed:")).or(tail.back()).cloned();
         return Err(reason.map_or_else(|| msg!("err.build.failed"), Message::from));
     }
-    let builds = host.discover();
+    let mut builds = host.discover();
+    if request.shadow {
+        game::prefer_shadow_output(&mut builds, &repo, &request.variants,
+            request.channel == crate::host::DEVELOPMENT);
+    }
+    game::prefer_staged(&mut builds, host.platform, &settings, &host.defaults);
     *host.builds.lock().unwrap() = builds.clone();
     Ok(builds)
 }

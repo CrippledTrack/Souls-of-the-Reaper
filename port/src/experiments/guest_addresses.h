@@ -10,8 +10,23 @@
 //   D3_ADDRESS(D3_FN_DRAW_INDEXED)                     the address as a uint32_t
 #pragma once
 
+#ifdef SOULS_NATIVE_VARIANTS
+#include "generated/native/diablo3_pch.h"
+#ifdef SOULS_TITLE_UPDATE
+#define D3_SYMBOL(a) update_sub_##a
+#else
+#define D3_SYMBOL(a) base_sub_##a
+#endif
+#else
+#define D3_SYMBOL(a) sub_##a
 #ifdef SOULS_TITLE_UPDATE
 #include "generated/update/diablo3_pch.h"
+#else
+#include "generated/base/diablo3_pch.h"
+#endif
+#endif
+
+#ifdef SOULS_TITLE_UPDATE
 
 // Direct3D library.
 #define D3_FN_DRAW_INDEXED 82D621B0      // D3DDevice_DrawIndexedVertices
@@ -33,7 +48,6 @@
 #define D3_RANGE_HOOKS "d3d_range_hooks.inc"
 
 #else  // base disc
-#include "generated/base/diablo3_pch.h"
 
 #define D3_FN_DRAW_INDEXED 82D59FF0
 #define D3_FN_DRAW 82D59BD8
@@ -52,11 +66,11 @@
 #define D3_RANGE_HOOKS "d3d_range_hooks_base.inc"
 #endif
 
-#define D3_DECLARE_(a) DECLARE_REX_FUNC(sub_##a)
-#define D3_DECLARE(a) D3_DECLARE_(a)
-#define D3_HOOK_(a) extern "C" void sub_##a(PPCContext &ctx, uint8_t *base)
-#define D3_HOOK(a) D3_HOOK_(a)
-#define D3_ORIGINAL_(a) __imp__sub_##a
-#define D3_ORIGINAL(a) D3_ORIGINAL_(a)
+#define D3_DECLARE_(symbol) DECLARE_REX_FUNC(symbol)
+#define D3_DECLARE(a) D3_DECLARE_(D3_SYMBOL(a))
+#define D3_HOOK(a) extern "C" void D3_SYMBOL(a)(PPCContext &ctx, uint8_t *base)
+#define D3_IMPL_(symbol) __imp__##symbol
+#define D3_ORIGINAL_(symbol) D3_IMPL_(symbol)
+#define D3_ORIGINAL(a) D3_ORIGINAL_(D3_SYMBOL(a))
 #define D3_ADDRESS_(a) 0x##a##u
 #define D3_ADDRESS(a) D3_ADDRESS_(a)

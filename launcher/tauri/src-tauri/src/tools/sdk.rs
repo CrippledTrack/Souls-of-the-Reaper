@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::game::Platform;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::Path,
@@ -10,15 +11,17 @@ use std::{
 
 /// Asks scripts/build_client.py, which owns the install paths and the stamp of
 /// the commit and patches an SDK was built from. None when it cannot be run.
-pub fn sdk_status_from_script(python: &Path, repo: &Path) -> Option<Sdk> {
+pub fn sdk_status_from_script(python: &Path, repo: &Path) -> Option<(Sdk, Option<Sdk>)> {
     let script = repo.join("scripts/build_client.py");
     if !script.is_file() {
         return None;
     }
     let mut command = Command::new(python);
+    command.arg(script);
+    if cfg!(target_os = "linux") && repo.join("port/basic/shadow.cmake").is_file() {
+        command.arg("--shadow");
+    }
     command
-        .arg(script)
-        .arg("--rexglue-016")
         .arg("--print-sdk-status")
         .current_dir(repo)
         .envs(PYTHON_UTF8)
@@ -34,9 +37,9 @@ pub fn sdk_status_from_script(python: &Path, repo: &Path) -> Option<Sdk> {
     parse_sdk_status(&text)
 }
 
-pub(crate) fn parse_sdk_status(text: &str) -> Option<Sdk> {
+pub(crate) fn parse_sdk_status(text: &str) -> Option<(Sdk, Option<Sdk>)> {
     let status: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
-    component(&status)
+    Some((component(&status)?, component(&status["converter"])))
 }
 
 /// {state, repository, commit} of a pinned component.
@@ -51,18 +54,37 @@ fn component(status: &serde_json::Value) -> Option<Sdk> {
     })
 }
 
+// Match scripts/rexglue_basic.py when Python is unavailable.
+fn patch_hashes(repo: &Path) -> Option<serde_json::Value> {
+    let mut hashes = serde_json::Map::new();
+    for entry in fs::read_dir(repo.join("patches/rexglue-016")).ok()? {
+        let path = entry.ok()?.path();
+        if path.extension().is_some_and(|ext| ext == "patch") {
+            let name = path.file_name()?.to_str()?.to_owned();
+            let digest = Sha256::digest(fs::read(path).ok()?);
+            hashes.insert(name, format!("{digest:x}").into());
+        }
+    }
+    Some(hashes.into())
+}
+
 pub fn sdk_status(platform: Platform, repo: &Path) -> Sdk {
-    let lock: serde_json::Value = fs::read(repo.join("port/basic/rexglue.lock.json"))
+    let mut lock: serde_json::Value = fs::read(repo.join("port/basic/rexglue.lock.json"))
         .ok()
         .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or_default();
+    let hashes = patch_hashes(repo);
+    let valid = lock.is_object() && hashes.is_some();
+    if valid {
+        lock["patches"] = hashes.unwrap_or_default();
+    }
     let text = |key: &str| lock[key].as_str().unwrap_or_default().to_string();
     let prefix = repo.join("tools/rex016-install");
     let present = platform == Platform::Linux && prefix.join("bin/rexglue").is_file();
     let stamp = fs::read(prefix.join(".sotr-sdk.json"))
         .ok()
         .and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok());
-    let installed = present && lock.is_object() && stamp.as_ref() == Some(&lock);
+    let installed = present && valid && stamp.as_ref() == Some(&lock);
     Sdk {
         installed,
         stale: present && !installed,
@@ -95,23 +117,37 @@ mod tests {
         fs::create_dir_all(repo.join("tools/rex016-install/bin")).unwrap();
         fs::write(repo.join("tools/rex016-install/bin/rexglue"), "").unwrap();
         assert!(sdk_status(Platform::Linux, &repo).stale);
-        fs::copy(
-            repo.join("port/basic/rexglue.lock.json"),
+        fs::create_dir_all(repo.join("patches/rexglue-016")).unwrap();
+        let patch = repo.join("patches/rexglue-016/test.patch");
+        fs::write(&patch, "abc").unwrap();
+        fs::write(
             repo.join("tools/rex016-install/.sotr-sdk.json"),
+            r#"{"repository":"https://example.test/sdk.git","commit":"abc123","patches":{"test.patch":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}"#,
         )
         .unwrap();
         assert!(sdk_status(Platform::Linux, &repo).installed);
+        fs::write(patch, "changed").unwrap();
+        assert!(sdk_status(Platform::Linux, &repo).stale);
         assert!(!sdk_status(Platform::Windows, &repo).installed);
     }
 
     #[test]
     fn script_sdk_status_maps_its_state() {
         let line = r#"{"state": "stale", "repository": "r", "commit": "c"}"#;
-        let sdk = parse_sdk_status(line).unwrap();
+        let (sdk, converter) = parse_sdk_status(line).unwrap();
+        assert!(converter.is_none());
+        let line = r#"{"state":"current","converter":{"state":"stale","commit":"abc"}}"#;
+        let (sdk_with_converter, converter) = parse_sdk_status(line).unwrap();
+        assert!(sdk_with_converter.installed && converter.unwrap().stale);
         assert!(!sdk.installed && sdk.stale);
         assert_eq!((sdk.repository.as_str(), sdk.commit.as_str()), ("r", "c"));
-        assert!(parse_sdk_status(r#"{"state": "current"}"#).unwrap().installed);
-        assert!(!parse_sdk_status(r#"{"state": "missing"}"#).unwrap().stale);
+        assert!(
+            parse_sdk_status(r#"{"state": "current"}"#)
+                .unwrap()
+                .0
+                .installed
+        );
+        assert!(!parse_sdk_status(r#"{"state": "missing"}"#).unwrap().0.stale);
         assert!(parse_sdk_status("not json").is_none());
     }
 }

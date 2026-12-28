@@ -41,6 +41,8 @@ pub struct Build {
     pub basic: bool,
     pub glyphs: bool,
     pub executable: PathBuf,
+    /// Same as executable when only the Shadow host is installed.
+    pub shadow_executable: Option<PathBuf>,
     /// Release installs pair the executable with the game folder beside it.
     pub game_dir: Option<PathBuf>,
 }
@@ -64,6 +66,7 @@ pub(crate) fn make_build(update: bool, extras: bool, executable: PathBuf, game_d
         development: false,
         basic: false,
         glyphs: false,
+        shadow_executable: None,
         executable,
         game_dir,
     }
@@ -140,6 +143,35 @@ pub struct SourceTree<'a> {
     pub development: bool,
 }
 
+pub(super) fn shadow_ready(exe: &Path) -> bool {
+    let dir = exe.with_file_name("xenosrecomp");
+    exe.is_file() && ["XenosRecomp", "libdxcompiler.so", "libdxil.so", "shader_common.h"]
+        .iter().all(|name| dir.join(name).is_file())
+}
+
+/// An incremental build may leave the requested executable older than a
+/// different build. Prefer the requested output until the next discovery.
+pub fn prefer_shadow_output(builds: &mut [Build], repo: &Path, variants: &[String], development: bool) {
+    let out = repo.join("port/out/build");
+    let has = |title| variants.iter().any(|name| name == title);
+    let paired = has("base") && has("update");
+    for build in builds {
+        if build.basic || build.development != development || build.game_dir.is_some()
+            || !has(if build.update { "update" } else { "base" }) {
+            continue;
+        }
+        let folder = if paired { "linux-native-shared-016" }
+            else if build.update { "linux-basic-update-016" } else { "linux-basic-016" };
+        let exe = out.join(folder).join("shadow/diablo3");
+        if shadow_ready(&exe) {
+            if build.shadow_executable.as_ref() == Some(&build.executable) {
+                build.executable = exe.clone();
+            }
+            build.shadow_executable = Some(exe);
+        }
+    }
+}
+
 /// Only search the isolated 0.16.0 output directories.
 fn discover_tree(builds: &mut Vec<Build>, platform: Platform, root: &Path, label: &str, development: bool) {
     for (update, suffix) in [(false, ""), (true, "-update")] {
@@ -147,6 +179,14 @@ fn discover_tree(builds: &mut Vec<Build>, platform: Platform, root: &Path, label
         let prefix = platform.build_prefix();
         let separate = out.join(format!("{prefix}-basic{suffix}-016"));
         let native = out.join(format!("{prefix}-native-shared-016"));
+        let title = if update { "update" } else { "base" };
+        let shared = out.join("linux-shared-016").join(title);
+        let native_unshared = out.join("linux-native-016");
+        let shadow = [&separate, &shared, &native_unshared, &native].into_iter()
+            .filter(|_| platform == Platform::Linux)
+            .map(|dir| dir.join("shadow").join(platform.executable()))
+            .filter(|exe| shadow_ready(exe))
+            .max_by_key(|exe| exe.metadata().and_then(|m| m.modified()).ok());
         for (basic, folder) in [(false, "normal"), (true, "")] {
             // Keep one menu entry per title and mode. A later single-title
             // rebuild should supersede an older combined executable and vice versa.
@@ -154,8 +194,13 @@ fn discover_tree(builds: &mut Vec<Build>, platform: Platform, root: &Path, label
                 .map(|dir| dir.join(folder).join(platform.executable()))
                 .filter(|exe| exe.is_file())
                 .max_by_key(|exe| exe.metadata().and_then(|m| m.modified()).ok());
-            if let Some(exe) = newest {
-                push_builds(builds, update, basic, &exe, None, label, development);
+            let alternate = shadow.as_ref().filter(|_| !basic);
+            if let Some(exe) = newest.as_ref().or(alternate) {
+                let start = builds.len();
+                push_builds(builds, update, basic, exe, None, label, development);
+                for build in &mut builds[start..] {
+                    build.shadow_executable = alternate.cloned();
+                }
             }
         }
     }
@@ -177,6 +222,18 @@ pub fn discover_builds(
             variant @ ("base" | "base-basic" | "update" | "update-basic") => {
                 push_builds(&mut builds, variant.starts_with("update"), variant.ends_with("-basic"),
                     &installed, Some(&game), "", false);
+            }
+            variant @ ("base-shadow" | "update-shadow" | "native-shadow")
+                if platform == Platform::Linux && shadow_ready(&installed) =>
+            {
+                for update in [false, true] {
+                    if variant == "native-shadow" || update == variant.starts_with("update") {
+                        push_builds(&mut builds, update, false, &installed, Some(&game), "", false);
+                    }
+                }
+                for build in &mut builds {
+                    build.shadow_executable = Some(installed.clone());
+                }
             }
             _ => {}
         }
@@ -393,5 +450,47 @@ mod tests {
 
         fs::create_dir_all(root.join("game-tu2")).unwrap();
         assert_eq!(default_folders(Platform::Linux, &root, &root).game_dir_update, root.join("game-tu2"));
+    }
+
+    #[test]
+    fn shadow_hosts_require_staged_files_and_share_version_entries() {
+        let root = scratch("shadow016");
+        let native = root.join("port/out/build/linux-native-shared-016");
+        let shadow = native.join("shadow");
+        let converter = shadow.join("xenosrecomp");
+        fs::create_dir_all(&converter).unwrap();
+        fs::write(root.join("port/CMakeLists.txt"), "").unwrap();
+        fs::write(shadow.join("diablo3"), "").unwrap();
+        let discover = || discover_builds(Platform::Linux, &root, &[root.clone()], &[]);
+        assert!(discover().is_empty());
+        for file in ["XenosRecomp", "libdxcompiler.so", "libdxil.so", "shader_common.h"] {
+            fs::write(converter.join(file), "").unwrap();
+        }
+        let builds = discover();
+        assert_eq!(builds.len(), 4);
+        assert!(builds.iter().all(|b| b.shadow_executable.as_ref() == Some(&b.executable)));
+        let single = root.join("port/out/build/linux-basic-update-016/shadow");
+        fs::create_dir_all(&single).unwrap();
+        fs::write(single.join("diablo3"), "").unwrap();
+        fs::create_dir_all(single.join("xenosrecomp")).unwrap();
+        for entry in fs::read_dir(&converter).unwrap().flatten() {
+            fs::copy(entry.path(), single.join("xenosrecomp").join(entry.file_name())).unwrap();
+        }
+        let mut builds = discover();
+        prefer_shadow_output(&mut builds, &root, &["update".into()], false);
+        assert!(builds.iter().filter(|b| b.update).all(|b| b.executable.starts_with(&single)));
+        prefer_shadow_output(&mut builds, &root, &["base".into(), "update".into()], false);
+        assert!(builds.iter().all(|b| b.executable.starts_with(&shadow)));
+        fs::write(native.join("diablo3"), "").unwrap();
+        fs::create_dir_all(native.join("normal")).unwrap();
+        fs::write(native.join("normal/diablo3"), "").unwrap();
+        let builds = discover();
+        assert_eq!(builds.len(), 6);
+        for b in builds {
+            assert_eq!(b.shadow_executable.is_none(), b.basic);
+            assert!(!b.executable.starts_with(&shadow));
+        }
+        fs::write(shadow.join("rexglue-0.16.0"), "native-shadow").unwrap();
+        assert_eq!(discover_builds(Platform::Linux, &shadow, &[], &[]).len(), 4);
     }
 }

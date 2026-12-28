@@ -38,28 +38,6 @@ export function createI18n(locale) {
 }
 
 /**
- * Fills the static text of the page: `data-i18n="key"` sets an element's text,
- * `data-i18n-html="key"` its markup (the locale files are ours), and
- * `data-i18n-attr="title:key;aria-label:key"` attributes.
- * @param {ParentNode} root
- * @param {import('./types').Translate} t
- */
-export function applyStatic(root, t) {
-  root.querySelectorAll('[data-i18n]').forEach(el => {
-    el.textContent = t(/** @type {MessageKey} */ (/** @type {HTMLElement} */ (el).dataset.i18n));
-  });
-  root.querySelectorAll('[data-i18n-html]').forEach(el => {
-    el.innerHTML = t(/** @type {MessageKey} */ (/** @type {HTMLElement} */ (el).dataset.i18nHtml));
-  });
-  root.querySelectorAll('[data-i18n-attr]').forEach(el => {
-    (/** @type {HTMLElement} */ (el).dataset.i18nAttr ?? '').split(';').forEach(pair => {
-      const [attr, key] = pair.split(':');
-      if (attr && key) el.setAttribute(attr.trim(), t(/** @type {MessageKey} */ (key.trim())));
-    });
-  });
-}
-
-/**
  * Text for something the host sent: a message ({key, params}, Rust:
  * message::Message) in the current language, or a plain string as it is.
  * @param {import('./types').Translate} t

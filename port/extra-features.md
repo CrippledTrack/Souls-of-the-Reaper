@@ -116,14 +116,16 @@ adds `--extra_features=true`. Launching the executable directly needs that
 flag too. For an extras build the launcher also shows a **Button Icons** row
 (`Xbox`, `PlayStation` or `Auto`) that sets `--pc_button_glyphs`.
 
-## Linux
+## Legacy Linux builds
+
+For the current SDK see [Linux builds with RexGlue 0.16.0](../docs/building-the-game.md#linux-builds-with-rexglue-0160).
 
 After installing the Linux SDK and generating the base-disc sources:
 
 ```sh
-python3 scripts/build_linux.py \
+python3 scripts/build_linux.py --legacy-sdk \
   --game-dir /path/to/extracted/disc
-python3 scripts/run_linux.py --extra-features \
+python3 scripts/run_linux.py --legacy-sdk --extra-features \
   --game-dir /path/to/extracted/disc --vulkan_device=1
 ```
 
@@ -153,7 +155,7 @@ Vulkan presenter. They change only how the rendered image is scaled to the
 window, not the internal resolution:
 
 ```sh
-python3 scripts/run_linux.py --extra-features --present_effect=fsr \
+python3 scripts/run_linux.py --legacy-sdk --extra-features --present_effect=fsr \
   --window_width=1920 --window_height=1080
 ```
 
@@ -168,11 +170,11 @@ An SDK built before this patch does not know the flag; rebuild it with
 Use the staged update executable and assets:
 
 ```sh
-python3 scripts/build_linux.py --title-update usa \
+python3 scripts/build_linux.py --legacy-sdk --title-update usa \
   --sdk-prefix /path/to/rexglue-install \
   --game-dir /path/to/updated-disc \
   --cmake /path/to/cmake
-python3 scripts/run_linux.py --title-update usa --extra-features --vulkan_device=1 \
+python3 scripts/run_linux.py --legacy-sdk --title-update usa --extra-features --vulkan_device=1 \
   --game-dir /path/to/updated-disc
 ```
 

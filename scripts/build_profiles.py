@@ -12,8 +12,8 @@ kept in one place so the build scripts and the launcher can handle any of them:
   shares the normal SDK;
 - `tools`: programs only this profile needs, per platform.system() name.
 
-Only the normal profile exists today: the Shadow renderer, the first feature that
-lived in a separate profile, is part of every build now. To try something risky,
+Only the normal profile exists today. The default Linux SDK uses its own
+submodule and install paths. Profile-specific patches apply to the legacy SDK. To try something risky,
 add a profile rather than changing the normal build: users who never ask for the
 profile are not affected by its dependencies.
 """

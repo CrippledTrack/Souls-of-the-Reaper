@@ -91,7 +91,7 @@ complete game loading still needs validation.
 ## Try the imported save with update
 
 ```sh
-python3 scripts/run_linux.py --title-update usa --extra-features \
+python3 scripts/run_linux.py --legacy-sdk --title-update usa --extra-features \
   --game-dir /path/to/updated-disc \
   --state-dir /path/to/new-ps3-import-state --vulkan_device=1
 ```
@@ -99,7 +99,7 @@ python3 scripts/run_linux.py --title-update usa --extra-features \
 You can also import and launch in one command:
 
 ```sh
-python3 scripts/run_linux.py --title-update usa --extra-features \
+python3 scripts/run_linux.py --legacy-sdk --title-update usa --extra-features \
   --game-dir /path/to/updated-disc \
   --import-ps3-save /path/to/BLUS31437-AUTOSAVE --vulkan_device=1
 ```

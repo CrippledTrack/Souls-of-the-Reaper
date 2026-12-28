@@ -18,6 +18,7 @@ import sys
 
 from codegen_title_update import generate
 import build_profiles
+import game_bin
 from sdk_patches import (apply_common_patches, apply_patch, apply_profile_patches, checkout_pinned_sdk, clear_stamp,
                          write_stamp)
 from title_updates import DISC_SHA256, USA_UPDATE_SHA256, update_layout
@@ -145,6 +146,7 @@ def main():
             "-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_CXX_FLAGS=-march=x86-64-v2",
             f"-DCMAKE_PREFIX_PATH={args.sdk_prefix}", *options)
         run("cmake", "--build", build, "--parallel", args.jobs)
+        game_bin.stage_legacy(build, args.game_dir, "windows-x64", args.basic)
         print(f"Built {build / 'diablo3.exe'}")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Windows build failed: {error}\n")

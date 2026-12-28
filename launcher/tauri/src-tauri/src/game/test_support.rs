@@ -27,6 +27,7 @@ pub(crate) fn request(variants: &[&str]) -> BuildRequest {
         title_update: String::new(),
         variants: variants.iter().map(|v| v.to_string()).collect(),
         cmake: String::new(),
+        shadow: false,
         download_sdk: false,
         download_sources: false,
         channel: String::new(),

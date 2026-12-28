@@ -124,7 +124,8 @@ def stage(base_dir, update_dir, output, patcher):
         patched = work / "Default.xex"
         patched_hash = apply_patch(base_dir, update_dir, patcher, patched)
         staged = work / "disc"
-        shutil.copytree(base_dir, staged, copy_function=link_or_copy)
+        shutil.copytree(base_dir, staged, copy_function=link_or_copy,
+                        ignore=lambda path, names: {"bin"} if Path(path) == base_dir else set())
         # Unlink first: writing through a hardlink would modify the base disc.
         (staged / "Default.xex").unlink()
         shutil.copy2(patched, staged / "Default.xex")

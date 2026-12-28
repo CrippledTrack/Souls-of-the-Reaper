@@ -23,7 +23,7 @@ from stage_title_update import verify_patch_source
 
 class LinuxToolsTests(unittest.TestCase):
     def test_explicit_window_mode_overrides_saved_preference(self):
-        args = argparse.Namespace(probe=False, render_smoke=False, extra_features=True,
+        args = argparse.Namespace(legacy_sdk=True, probe=False, render_smoke=False, extra_features=True,
                                   game_dir=ROOT / "game", state_dir=pathlib.Path("/tmp/window-state"))
         for extra in (["--fullscreen=true"], ["--fullscreen", "false"]):
             command = launch_command(args, extra)
@@ -215,7 +215,7 @@ int main() {
             self.assertEqual(original, path.read_text())
 
     def test_launch_defaults_and_explicit_overrides(self):
-        args = argparse.Namespace(probe=False, render_smoke=False,
+        args = argparse.Namespace(legacy_sdk=True, probe=False, render_smoke=False,
                                   game_dir=pathlib.Path("/tmp/disc with spaces"),
                                   state_dir=pathlib.Path("/tmp/sotr-state"))
         command = launch_command(args, ["--render_target_path_vulkan=host",
@@ -226,7 +226,7 @@ int main() {
         self.assertIn("--user_data_root=/tmp/sotr-state", command)
 
     def test_keyboard_enabled_and_can_be_disabled(self):
-        args = argparse.Namespace(probe=False, render_smoke=False,
+        args = argparse.Namespace(legacy_sdk=True, probe=False, render_smoke=False,
                                   game_dir=ROOT / "game", state_dir=ROOT / "state")
         self.assertIn("--mnk_mode=true", launch_command(args, []))
         for extra in (["--mnk_mode=false"], ["--mnk_mode", "false"]):
@@ -244,7 +244,7 @@ int main() {
         self.assertTrue(command[0].endswith("d3-gpu-probe"))
 
     def test_user_data_override_keeps_default_cache_and_log_together(self):
-        args = argparse.Namespace(probe=False, render_smoke=False,
+        args = argparse.Namespace(legacy_sdk=True, probe=False, render_smoke=False,
                                   game_dir=ROOT / "game", state_dir=ROOT / "unused-state")
         command = launch_command(args, ["--user_data_root", "custom-state"])
         self.assertIn(f"--cache_root={ROOT / 'custom-state/cache'}", command)
@@ -316,7 +316,7 @@ class TitleUpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             state = pathlib.Path(directory)
             (state / "pc-settings.ini").write_text("window_mode=1\nrender_scale=2\n")
-            args = argparse.Namespace(probe=False, render_smoke=False, extra_features=True,
+            args = argparse.Namespace(legacy_sdk=True, probe=False, render_smoke=False, extra_features=True,
                                       title_update="usa", game_dir=pathlib.Path("/tmp/update-disc"),
                                       state_dir=state)
             command = launch_command(args, ["--vulkan_device=1"])
@@ -422,7 +422,7 @@ class TitleUpdateTests(unittest.TestCase):
                 patch.assert_not_called()
 
     def test_update_launch_selects_separate_binary(self):
-        args = argparse.Namespace(probe=False, render_smoke=False, extra_features=False,
+        args = argparse.Namespace(legacy_sdk=True, probe=False, render_smoke=False, extra_features=False,
                                   title_update="usa", game_dir=pathlib.Path("/tmp/update-disc"),
                                   state_dir=pathlib.Path("/tmp/update-state"))
         command = launch_command(args, [])
@@ -557,7 +557,7 @@ class BuildClientTests(unittest.TestCase):
         self.root = pathlib.Path(directory.name)
 
     def args(self, **overrides):
-        values = dict(iso=None, title_update=None, variants=["base"], data_only=False,
+        values = dict(legacy_sdk=True, iso=None, title_update=None, variants=["base"], data_only=False,
                       game_dir=self.root / "game", game_dir_update=self.root / "game-update",
                       sdk_source=self.root / "sdk", sdk_prefix=self.root / "prefix", patcher=None,
                       cmake="cmake", jobs=2, regenerate=False, no_sdk_download=False, basic=False)
@@ -584,7 +584,10 @@ class BuildClientTests(unittest.TestCase):
         sha = lambda data: hashlib.sha256(data).hexdigest()
         with mock.patch.multiple(stage_title_update, DISC_SHA256=sha(b"base"), USA_UPDATE_SHA256=sha(b"patched"),
                                  USA_UPDATE_PACKAGE_SHA256="pkg", verify_patch_source=mock.DEFAULT):
+            (base / "bin").mkdir()
+            (base / "bin/diablo3").touch()
             stage_title_update.stage(base, update, output, patcher)
+        self.assertFalse((output / "bin").exists())
         self.assertEqual((base / "Default.xex").read_bytes(), b"base")
         self.assertEqual((output / "Default.xex").read_bytes(), b"patched")
         self.assertEqual((output / "CPKs/Patch.cpk").read_bytes(), b"CPKs/Patch.cpk")
@@ -631,6 +634,8 @@ class BuildClientTests(unittest.TestCase):
                 build_client.build_variant(args, "update-plain")
             command = [str(arg) for arg in run.call_args.args]
             self.assertIn("--no-extra-features", command)
+            if not build_client.WINDOWS and not build_client.MACOS:
+                self.assertIn("--legacy-sdk", command)
             self.assertEqual(command[command.index("--title-update") + 1], "usa")
             self.assertEqual("--skip-codegen" in command, stamped and not regenerate)
 
@@ -642,7 +647,7 @@ class BuildClientTests(unittest.TestCase):
                 mock.patch.object(build_client, "run") as run:
             build_client.build_variant(args, "update")
             folder = build_client.variant_build_dir(args, "update")
-            paths = build_client.default_sdk_paths(build_client.build_profiles.get(None))
+            paths = build_client.legacy_sdk_paths(build_client.build_profiles.get(None))
         command = [str(arg) for arg in run.call_args.args]
         self.assertTrue(command[1].endswith("build_macos.py"))
         self.assertEqual(command[command.index("--arch") + 1], "arm64")
@@ -651,12 +656,12 @@ class BuildClientTests(unittest.TestCase):
         self.assertEqual(folder.name, "macos-arm64-update-relwithdebinfo")
         self.assertEqual(paths[1].name, "rexglue-install-macos")
         with mock.patch.multiple(build_client, MACOS=True, MACOS_ARCH="x86_64"):
-            self.assertEqual(build_client.default_sdk_paths(build_client.build_profiles.get(None))[1].name,
+            self.assertEqual(build_client.legacy_sdk_paths(build_client.build_profiles.get(None))[1].name,
                              "rexglue-install-macos-x86_64")
 
 
 class ShaderConverterTests(BuildClientTests):
-    """The Shadow renderer is in every build; its shader converter (XenosRecomp) is a
+    """Legacy Normal builds include Shadow; its shader converter (XenosRecomp) is a
     pinned component built once before the game, like the SDK."""
 
     def plan(self, state="current", sdk=True, **overrides):
@@ -732,7 +737,7 @@ class ShaderConverterTests(BuildClientTests):
         with mock.patch.object(build_client, "converter_state", return_value="stale"), \
                 mock.patch.object(build_client, "sdk_state", return_value="current"), \
                 mock.patch("builtins.print") as printed, \
-                mock.patch("sys.argv", ["build_client.py", "--print-sdk-status"]):
+                mock.patch("sys.argv", ["build_client.py", "--legacy-sdk", "--print-sdk-status"]):
             build_client.main()
         status = build_client.json.loads(printed.call_args.args[0])
         self.assertEqual(status["converter"]["state"], "stale")

@@ -1,10 +1,14 @@
-// Runs the launcher page (src/index.html) in jsdom: the page modules are
-// imported here and started against the jsdom window, with a stubbed host.
+// Run the bundled Svelte app with an isolated DOM and stubbed Tauri host.
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { start } from '../src/js/main.js';
+const bundle = readFileSync(new URL('../node_modules/.launcher-tests/page.js', import.meta.url), 'utf8');
 
 const indexHtml = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+const flushers = new WeakMap();
+export function change(el) {
+  const doc = el.ownerDocument;
+  flushers.get(doc)(() => el.dispatchEvent(new doc.defaultView.Event('change', { bubbles: true })));
+}
 export const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 export const BUILDS = [
@@ -13,17 +17,18 @@ export const BUILDS = [
 ];
 
 export function page(globals, { expectError = false } = {}) {
-  // jsdom does not run module scripts; start() is called directly instead.
-  const dom = new JSDOM(indexHtml);
+  const dom = new JSDOM(indexHtml, { runScripts: 'outside-only' });
   Object.assign(dom.window, globals);
+  const { start, flushSync } = dom.window.eval(bundle + '\nLauncher;');
   let error = null;
-  try { start(dom.window); } catch (e) { if (!expectError) throw e; error = e; }
+  try { flushSync(start); } catch (e) { if (!expectError) throw e; error = e; }
   const doc = dom.window.document;
+  flushers.set(doc, flushSync);
   const rows = () => [...doc.querySelectorAll('#menu .opt-row')].map(r => ({
     row: r, label: r.querySelector('.opt-label').textContent, value: r.querySelector('.opt-val')?.textContent,
   }));
   const row = label => rows().find(r => r.label === label);
-  const click = el => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  const click = el => flushSync(() => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
   const next = label => click(row(label).row.querySelector('[data-a="r"]'));
   return { dom, doc, rows, row, click, next, error };
 }
@@ -44,12 +49,11 @@ export function tauriPage({ platform = 'linux', builds = BUILDS, settings = {}, 
     LAUNCHER_SETTINGS: { gameDir: '', gameDirUpdate: '', userDataRoot: '', userDataRootUpdate: '', vulkanDevice: -1, ...settings },
     SAVED_STATE: { ...saved, username: settings.username ?? '' },
   }, { expectError });
-  const emit = (event, payload) => listeners[event]({ payload });
+  const emit = (event, payload) => flushers.get(p.doc)(() => listeners[event]({ payload }));
   return { ...p, calls, emit };
 }
 
-// A build with the Shadow renderer and its converter staged (every build made since it
-// is part of the normal build).
+// Legacy patched host fixture. Its shadow flag must not enable 0.16 renderer options.
 export const SHADOW_BUILD = { id: 'update-extras', label: 'Update + Extras', update: true, extras: true, glyphs: true, shadow: true, executable: '/r/linux-amd64-update-relwithdebinfo/diablo3' };
 // A standalone launcher's Development build (its own commit).
 export const DEVELOPMENT_BUILD = { id: 'update-extras-development', label: 'Update + Extras (Development)', update: true, extras: true, glyphs: true, shadow: true, development: true, executable: '/b/sources/bbbbbbbbbbbb/port/out/build/linux-amd64-update-relwithdebinfo/diablo3' };
