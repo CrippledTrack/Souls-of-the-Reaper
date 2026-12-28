@@ -8,9 +8,9 @@ export const ACTIONS = ['moveUp', 'moveDown', 'moveLeft', 'moveRight', 'dpadUp',
 /** @type {Record<string, string>} */
 const DEFAULT_BINDS = {
   moveUp: 'W', moveDown: 'S', moveLeft: 'A', moveRight: 'D',
-  dpadUp: 'Up / M', dpadDown: 'Down', dpadLeft: 'Left', dpadRight: 'Right',
-  confirmA: 'Space / Enter', cancelB: 'Shift', x: 'J', y: 'U', lb: 'O', rb: 'K', lt: 'H', rt: 'L',
-  dodgeR3: 'V', inventory: 'Tab / I', pauseStart: 'Esc',
+  dpadUp: 'Shift+Up', dpadDown: 'Shift+Down', dpadLeft: 'Shift+Left', dpadRight: 'Shift+Right',
+  confirmA: 'Space / ;', cancelB: "Backspace / '", x: 'L', y: 'P', lb: '1', rb: '3', lt: 'Q / I', rt: 'E / O',
+  dodgeR3: 'K', inventory: 'Z / Tab', pauseStart: 'X / Enter',
 };
 export const newBinds = () => ({ ...DEFAULT_BINDS });
 

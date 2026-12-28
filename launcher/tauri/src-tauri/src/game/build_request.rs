@@ -32,10 +32,9 @@ pub struct BuildRequest {
 }
 
 /// Arguments for scripts/build_client.py, writing into the launcher's game
-/// folders. The script compiles with build_linux.py or build_windows.py,
-/// whichever matches the host.
+/// folders. The script selects the toolchain for the current host.
 pub fn build_client_arguments(
-    platform: Platform,
+    _platform: Platform,
     repo: &Path,
     request: &BuildRequest,
     game: &Path,
@@ -69,7 +68,7 @@ pub fn build_client_arguments(
         return Err(msg!("err.build.noVariant"));
     }
     if request.shadow {
-        if platform != Platform::Linux || request.variants.iter().any(|v| v.ends_with("-plain")) {
+        if request.variants.iter().any(|v| v.ends_with("-plain")) {
             return Err(msg!("err.option.renderer"));
         }
         args.push("--shadow".into());
@@ -77,8 +76,7 @@ pub fn build_client_arguments(
     // A native executable always contains both titles. Keep mixed requests
     // (e.g. Base PC and Update Basic) and single-title builds independent.
     let has = |name: &str| request.variants.iter().any(|v| v == name);
-    if platform == Platform::Linux
-        && has("base") == has("update")
+    if has("base") == has("update")
         && has("base-plain") == has("update-plain")
     {
         args.extend(["--native-variants".into(), "--shared-guest".into()]);
@@ -132,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn paired_linux_requests_use_native_hosts() {
+    fn paired_requests_use_native_hosts() {
         for variants in [vec!["base", "update"], vec!["update-plain", "base-plain"],
                          BUILD_VARIANTS.to_vec(), vec!["update"], vec!["base", "update-plain"]] {
             let args = build_client_arguments(Platform::Linux, Path::new("/r"), &request(&variants),
@@ -174,6 +172,9 @@ mod tests {
         let single = make(Platform::Linux, &["update"]).unwrap();
         assert!(!single.contains(&"--native-variants".to_string()));
         assert!(make(Platform::Linux, &["base-plain"]).is_err());
-        assert!(make(Platform::MacOs, &["base"]).is_err());
+        for platform in [Platform::Windows, Platform::MacOs] {
+            assert_eq!(make(platform, &["base", "update"]).unwrap(), paired);
+            assert!(make(platform, &["base-plain"]).is_err());
+        }
     }
 }

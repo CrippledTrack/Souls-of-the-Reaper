@@ -2,17 +2,27 @@
 import filecmp
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import sys
 import tempfile
 
-CONVERTER = ("XenosRecomp", "libdxcompiler.so", "libdxil.so", "shader_common.h")
 MARKER = ".rexglue-0.16.0.json"
 
 
+def converter_files():
+    if sys.platform == "win32":
+        return ("XenosRecomp.exe", "dxcompiler.dll", "dxil.dll", "shader_common.h")
+    if sys.platform == "darwin":
+        return ("XenosRecomp", "libdxcompiler.dylib", "shader_common.h")
+    return ("XenosRecomp", "libdxcompiler.so", "libdxil.so", "shader_common.h")
+
+
 def bin_dir(game):
-    folder = game / "bin" / ("macos-arm64" if sys.platform == "darwin" else "linux-x64")
+    arch = (f"macos-{platform.machine()}" if sys.platform == "darwin" else
+            "windows-x64" if sys.platform == "win32" else "linux-x64")
+    folder = game / "bin" / arch
     if os.environ.get("SOTR_BUILD_CHANNEL") == "development":
         folder /= "development"
     return folder
@@ -21,7 +31,8 @@ def bin_dir(game):
 def executable_name(title, shared, mode):
     # Reserve the shortest names for the combined, shared-guest builds.
     suffix = ("" if shared else "-native") if title == "native" else "-" + title + ("-shared" if shared else "")
-    return "diablo3" + suffix + ("" if mode == "normal" else "-" + mode)
+    name = "diablo3" + suffix + ("" if mode == "normal" else "-" + mode)
+    return name + ".exe" if sys.platform == "win32" else name
 
 
 def publish(folder, files, marker=None):
@@ -51,15 +62,17 @@ def publish(folder, files, marker=None):
 def stage(host, game, title, shared, mode):
     folder = bin_dir(game)
     exe = executable_name(title, shared, mode)
-    libraries = ("*.dylib",) if sys.platform == "darwin" else ("librex*.so*", "libSDL3.so*")
+    libraries = {"darwin": ("*.dylib",), "win32": ("*.dll",)}.get(sys.platform, ("librex*.so*", "libSDL3.so*"))
     files = {p.name: p for pattern in libraries for p in host.glob(pattern) if p.is_file()}
     if sys.platform == "linux" and not {"librexapp.so", "libSDL3.so.0"} <= files.keys():
         raise ValueError(f"Missing RexGlue runtime libraries in {host}")
+    if sys.platform == "darwin":
+        files.update({p.relative_to(host).as_posix(): p for p in (host / "vulkan").rglob("*") if p.is_file()})
     if mode == "shadow":
-        for name in CONVERTER:
+        for name in converter_files():
             files["xenosrecomp/" + name] = host / "xenosrecomp" / name
     info = dict(title=title, shared=shared, mode=mode, runtime=sorted(files))
-    files[exe] = host / "diablo3"
+    files[exe] = host / ("diablo3.exe" if sys.platform == "win32" else "diablo3")
     publish(folder, files, (exe + MARKER, info))
     print(f"Staged {folder / exe}", flush=True)
 

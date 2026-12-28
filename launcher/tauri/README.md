@@ -1,16 +1,18 @@
 # ReXGlue 0.16.0 launcher
 
 The Tauri launcher targets RexGlue 0.16.0. The **Build from disc image…**
-panel currently works on Linux. Windows and macOS need compatible game hosts before
-they can be tested. Older patched executables are ignored.
+panel supports Linux and includes experimental builds for Windows and macOS.
+See [platform testing](../../docs/building-the-game.md#testing-rexglue-016-on-windows-and-macos)
+for prerequisites. Older patched executables are ignored.
 
 ## Build the game
 
 Open ⚙ and choose **Build from disc image…**. Select your USA Ultimate Evil Edition
-ISO and, for the update, your USA Title Update package. **Title Update** alone
-builds Update using the disc files and the overlay in `game/update/`. On Linux,
-check **Include Base in the same executable** to build both with native
-variants and shared guest compilation. This requires LLVM's `ld.lld`.
+ISO and, for the update, your USA Title Update package. **Title Update** uses the disc files and the
+overlay in `game/update/`. **Include Base in the same executable**
+is checked by default. This builds both releases with native variants and shared
+guest compilation. On Linux this requires LLVM's `ld.lld`. Uncheck it for Update alone.
+Turn off **Title Update** for Base alone.
 
 With **Optional PC features** checked, one Normal executable offers two menu
 choices, with and without Extras. Uncheck it to compile a separate Basic executable.
@@ -29,13 +31,17 @@ game folder refreshes the list. Development builds have their own
 | Both titles, Basic | `diablo3-basic` |
 | Both titles, Shadow | `diablo3-shadow` |
 
+Windows uses the same filenames with `.exe` under `game/bin/windows-x64/`.
+macOS uses `game/bin/macos-arm64/` or `game/bin/macos-x86_64/`. Keep the
+staged Vulkan loader and MoltenVK files with the macOS game.
+
 The panel uses [build_client.py](../../scripts/build_client.py) and its default
 RexGlue 0.16.0 SDK for both status checks and compilation. It asks before downloading
 the [RexGlue submodule](../../third_party/rexglue-sdk) and its dependencies.
 See [Building the game](../../docs/building-the-game.md#linux-builds-with-rexglue-0160)
 for command-line examples.
 
-### Shadow renderer on Linux
+### Experimental Shadow renderer
 
 Keep **Optional PC features** checked and select **Shadow renderer (experimental)**.
 Use **Title Update** and **Include Base in the same executable** for a shared
@@ -49,7 +55,7 @@ setting applies to Vulkan. Shadow uses the selected GPU and internal resolution.
 A Shadow-only install offers Shadow and comparison. Basic uses stock rendering.
 
 Shadow shares the corresponding Normal save folder. The build installs its
-shader converter under `game/bin/linux-x64/xenosrecomp/`.
+shader converter in `xenosrecomp/` beside the executable.
 
 ### Without a checkout
 
@@ -58,7 +64,7 @@ Move the complete folder, including the libraries and `*.rexglue-0.16.0.json`
 records in `bin/`. The launcher also supports older packages with the
 executable, runtime libraries and `rexglue-0.16.0` marker beside the launcher.
 
-A standalone Linux launcher can fetch sources after confirmation. Stable is available
+A standalone launcher can fetch sources after confirmation. Stable is available
 when the pinned revision contains the 0.16.0 project or a clean release pins itself.
 Development uses the launcher's own clean, pushed commit. If the stable pin predates
 0.16.0, only Development is available. When neither revision is available, build

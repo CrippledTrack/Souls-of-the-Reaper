@@ -29,6 +29,9 @@ test('Development builds are listed beside stable ones, and there is no experime
   assert.equal(doc.getElementById('experimental'), null, 'the switch is gone');
   assert.match(doc.getElementById('buildList').textContent, /\(beta-1\.4\)[\s\S]*\(Development\)/);
   click(doc.getElementById('playBtn'));
+  assert.equal(calls.some(c => c.command === 'launch_game'), false);
+  click(doc.getElementById('cancelSetup'));
+  click(doc.getElementById('playBtn'));
   await tick(); await tick();
   const launch = calls.find(c => c.command === 'launch_game').args;
   assert.equal(launch.options.build, DEVELOPMENT_BUILD.id);
@@ -93,4 +96,16 @@ test('Development builds have their own save folders, shown only where they can 
   for (const caps of [{}, { standalone: true, canBuildDevelopment: false }]) {
     assert.equal(tauriPage({ caps }).doc.getElementById('developmentBox').hidden, true, 'a checkout, or a launcher that cannot build Development');
   }
+});
+
+test('The settings list shows each shared executable path once', () => {
+  const builds = BUILDS.slice(0, 2).map(b => ({ ...b, executable: '/native', shadowExecutable: '/shadow' }));
+  const { doc, click } = tauriPage({ builds });
+  click(doc.getElementById('setupBtn'));
+  const list = doc.getElementById('buildList').textContent;
+  assert.equal(list.split('/native').length, 2);
+  assert.equal(list.split('/shadow').length, 2);
+  for (const b of builds) assert.ok(list.includes(b.label));
+  doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(doc.querySelector('.tip.visible'), null);
 });

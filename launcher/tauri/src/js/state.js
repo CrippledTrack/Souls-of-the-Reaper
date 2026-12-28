@@ -37,8 +37,9 @@ export function createState(saved, languages) {
     });
   }
   const state = /** @type {import('./types').MenuState} */ ({ ...values, view: 'main', binds: newBinds() });
-  if (state.lang >= languages) state.lang = 0; // saved language no longer offered
+  if (!Number.isInteger(state.lang) || state.lang < 0 || state.lang >= languages) state.lang = 0; // saved language no longer offered
   // Retired renderer choices fall back to SDK defaults.
+  if (state.path !== 0) state.path = 1;
   if (state.vkpath !== 0) state.vkpath = 1;
   if (state.backend !== 1) state.backend = 0;
   return state;
@@ -79,15 +80,16 @@ export function createRules(caps, state) {
   const curBuild = () => (caps.builds && caps.builds.length ? caps.builds.find(b => b.id === state.build) || caps.builds[0] : null);
   // Windows hosts whose single executable holds both renderers offer a choice.
   const winVk = () => !linux && !mac && Array.isArray(caps.backends) && caps.backends.includes('vulkan');
-  const vk = () => linux || mac || (winVk() && state.backend === 1);
+  // Keep the original saved key so existing Shadow selections survive the upgrade.
+  const shadowMode = () => {
+    const b = curBuild();
+    if (!b?.shadowExecutable) return 0;
+    if (state.linuxRenderer === 2) return 2;
+    return state.linuxRenderer === 1 || b.executable === b.shadowExecutable ? 1 : 0;
+  };
+  const vk = () => linux || mac || shadowMode() !== 0 || (winVk() && state.backend === 1);
   return {
-    linux, mac, winVk, vk, curBuild,
-    linuxRenderer() {
-      const b = curBuild();
-      if (!linux || !b?.shadowExecutable) return 0;
-      if (state.linuxRenderer === 2) return 2;
-      return state.linuxRenderer === 1 || b.executable === b.shadowExecutable ? 1 : 0;
-    },
+    linux, mac, winVk, vk, curBuild, shadowMode,
     extras: () => { const b = curBuild(); return !!(b && b.extras); },
     glyphs: () => { const b = curBuild(); return !!(b && b.extras && b.glyphs); },
     fpsList: () => FPS[vk() ? 1 : state.path],

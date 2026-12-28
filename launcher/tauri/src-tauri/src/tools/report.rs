@@ -50,6 +50,9 @@ pub struct ToolReport {
     pub warnings: Vec<Message>,
     /// Every required tool was found.
     pub ready: bool,
+    /// Only paired Linux builds require the LLVM linker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lld: Option<bool>,
     /// winget can install the missing tools (Windows 10 1809+ with App Installer).
     pub winget: bool,
     /// Folders of tools found off PATH (Visual Studio's CMake, LLVM); the build

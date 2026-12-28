@@ -16,7 +16,7 @@ export function buildLaunchConfig(state, rules, eff) {
     vkPath: state.vkpath === 0 ? 'fsi' : 'fbo',
     rtp: state.path === 0 ? 'rov' : 'rtv',
     fps,
-    backend: rules.vk() ? ['vulkan', 'shadow', 'compare'][rules.linuxRenderer()] : 'd3d12',
+    backend: rules.vk() ? ['vulkan', 'shadow', 'compare'][rules.shadowMode()] : 'd3d12',
     vsync: eff('vsyncMode') === -1 ? fps <= 60 : eff('vsyncMode') === 1,
     // Keyboard always races for a slot alongside gamepads - no launcher-side
     // control-mode pin. Only whether the mouse also drives the camera stays a

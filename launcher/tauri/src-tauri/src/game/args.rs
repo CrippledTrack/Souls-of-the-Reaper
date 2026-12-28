@@ -25,7 +25,7 @@ pub struct GameOptions {
     /// "xbox" or absent keeps the game's Xbox prompts.
     #[serde(default)]
     pub glyphs: String,
-    /// Windows supports D3D12 or Vulkan. Linux can also run Shadow alone or alongside Vulkan.
+    /// Shadow can run alone or alongside Vulkan. Windows also supports D3D12.
     #[serde(default)]
     pub backend: String,
     /// Linux display server, filled from the saved settings (the page does not send it).
@@ -106,7 +106,7 @@ pub fn launch_arguments(
     let shadow = options.backend == "shadow";
     let compare = options.backend == "compare";
     if shadow || compare {
-        if platform != Platform::Linux || build.basic || build.shadow_executable.is_none() {
+        if build.basic || build.shadow_executable.is_none() {
             return Err(msg!("err.option.renderer"));
         }
         if vulkan_device >= 0 {
@@ -115,7 +115,7 @@ pub fn launch_arguments(
     }
     if shadow {
         args.extend(["--gpu.driver=null".into(), "--shadow.renderer_only=true".into()]);
-    } else if platform == Platform::Windows && options.backend != "vulkan" {
+    } else if platform == Platform::Windows && !compare && options.backend != "vulkan" {
         if !["", "d3d12"].contains(&options.backend.as_str()) {
             return Err(msg!("err.option.renderer"));
         }
@@ -270,7 +270,11 @@ mod tests {
                      "--shadow.device=2", "--shadow.render_height=1440", "--gpu.resolution_scale_x=2"] {
             assert!(args.contains(&flag.to_string()));
         }
-        assert!(launch_arguments(Platform::Windows, &host, &dir, &dir, &opts, -1).is_err());
+        for platform in [Platform::Windows, Platform::MacOs] {
+            let args = launch_arguments(platform, &host, &dir, &dir, &opts, -1).unwrap();
+            assert!(args.contains(&"--gpu.driver=vulkan".into()));
+            assert!(args.contains(&"--shadow.renderer=true".into()));
+        }
         opts.backend = "vulkan".into();
         assert_eq!(opts.executable(&host).unwrap(), host.executable);
         host.shadow_executable = Some(host.executable.clone());

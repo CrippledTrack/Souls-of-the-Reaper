@@ -1,6 +1,7 @@
 """RexGlue 0.16.0 builds with project patches isolated from the upstream checkout."""
 import hashlib
 import json
+import platform
 import sys
 from pathlib import Path
 
@@ -14,7 +15,8 @@ PROJECT = ROOT / "port/basic"
 SUBMODULE = "third_party/rexglue-sdk"
 SOURCE = ROOT / SUBMODULE
 PREFIX = ROOT / "tools/rex016-install"
-NATIVE_PLATFORM = "macos-arm64" if sys.platform == "darwin" else "linux"
+NATIVE_PLATFORM = (f"macos-{platform.machine()}" if sys.platform == "darwin"
+                   else "win" if sys.platform == "win32" else "linux")
 NATIVE_BUILD = ROOT / f"port/out/build/{NATIVE_PLATFORM}-native-016"
 SHARED_BUILD = ROOT / "port/out/build/linux-shared-016"
 SDK_BUILD = ROOT / "port/out/sdk-016-patched"
@@ -30,7 +32,10 @@ def prepare_sdk(source, pinned, run):
 
 
 def build_identity():
-    return isolated_patches.identity(lock(), PATCH_DIR)
+    pinned = isolated_patches.identity(lock(), PATCH_DIR)
+    if NATIVE_PLATFORM == "macos-arm64":
+        pinned["architecture"] = "apple-m1"
+    return pinned
 
 
 def stage_sdk(source, workspace, patches):
@@ -38,7 +43,8 @@ def stage_sdk(source, workspace, patches):
 
 
 def build_dir(update):
-    return ROOT / "port/out/build" / ("linux-basic-update-016" if update else "linux-basic-016")
+    suffix = "-update" if update else ""
+    return ROOT / "port/out/build" / f"{NATIVE_PLATFORM}-basic{suffix}-016"
 
 
 def shadow_host_dir(update, native=False, shared=False):
@@ -78,11 +84,15 @@ def build_sdk(args, cmake, run):
         suffix = hashlib.sha256(str(args.sdk_source).encode()).hexdigest()[:12]
         workspace = workspace.with_name(f"{workspace.name}-{suffix}")
     source = stage_sdk(args.sdk_source, workspace, pinned["patches"])
+    if sys.platform == "win32":
+        from build_windows import restore_symlinks
+        restore_symlinks(source, args.sdk_source)
     build = workspace / "build"
+    cpu = "-mcpu=apple-m1" if pinned["architecture"] == "apple-m1" else f"-march={pinned['architecture']}"
+    cc, cxx = ("/usr/bin/clang", "/usr/bin/clang++") if sys.platform == "darwin" else ("clang", "clang++")
     run(cmake, "-S", source, "-B", build, "-G", "Ninja",
-        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
-        f"-DCMAKE_C_FLAGS=-march={pinned['architecture']}",
-        f"-DCMAKE_CXX_FLAGS=-march={pinned['architecture']}",
+        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cxx}",
+        f"-DCMAKE_C_FLAGS={cpu}", f"-DCMAKE_CXX_FLAGS={cpu}",
         "-DREXGLUE_ENABLE_TRACY=OFF", "-DREXGLUE_BUILD_TESTS=OFF",
         f"-DCMAKE_INSTALL_PREFIX={args.sdk_prefix}")
     run(cmake, "--build", build, "--parallel", args.jobs)
@@ -169,15 +179,39 @@ def write_native_manifest(game, update_game, force=False):
 
 
 def configure_pair(args, run, source, build, *flags):
-    toolchain = (["-DCMAKE_CXX_COMPILER=/usr/bin/clang++", "-DCMAKE_CXX_FLAGS=-mcpu=apple-m1"]
-                 if sys.platform == "darwin" else
-                 ["-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_CXX_FLAGS=-march=x86-64-v2",
-                  "-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld"])
+    toolchain = ["-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_CXX_FLAGS=-march=x86-64-v2"]
+    if sys.platform == "darwin":
+        cpu = "-mcpu=apple-m1" if NATIVE_PLATFORM == "macos-arm64" else "-march=x86-64-v2"
+        toolchain = ["-DCMAKE_CXX_COMPILER=/usr/bin/clang++", f"-DCMAKE_CXX_FLAGS={cpu}"]
+    elif sys.platform == "linux":
+        toolchain.append("-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld")
     run(args.cmake, "-S", source, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo", *toolchain,
         "-DREXGLUE_RECOMP_OPTIMIZATION=O1", "-DREXGLUE_RECOMP_DEBUG_INFO=none",
         f"-Drexglue_DIR={args.sdk_prefix / 'lib/cmake/rexglue'}", f"-DCMAKE_PREFIX_PATH={args.sdk_prefix}",
         *flags)
+
+
+def build_single(args, run, game, update, plain):
+    """Build one SDK 0.16 title directly, without the legacy platform wrappers."""
+    import game_bin
+    title = "update" if update else "base"
+    xex = update_layout(game)[2] if update else game / "Default.xex"
+    expected = USA_UPDATE_SHA256 if update else DISC_SHA256
+    if hashlib.sha256(xex.read_bytes()).hexdigest() != expected:
+        raise ValueError(f"Default.xex mismatch for {title}")
+    write_manifest(game, xex, update, args.regenerate)
+    build = build_dir(update)
+    configure_pair(args, run, PROJECT, build,
+                   f"-DSOULS_TITLE_UPDATE={'ON' if update else 'OFF'}",
+                   f"-DSOULS_ENABLE_EXTRA_FEATURES={'OFF' if plain else 'ON'}",
+                   f"-DSOULS_SHADOW_016={'ON' if args.shadow else 'OFF'}", f"-DSOULS_BASE_XEX={xex}")
+    target = "diablo3_shadow" if args.shadow else "diablo3" if plain else "diablo3_pc"
+    run(args.cmake, "--build", build, "--parallel", args.jobs, "--target", target)
+    host = build / "shadow" if args.shadow else host_dir(update, plain)
+    if args.shadow:
+        stage_shadow(host)
+    game_bin.stage(host, game, title, False, "shadow" if args.shadow else "basic" if plain else "normal")
 
 
 def native_build_dir(shared):

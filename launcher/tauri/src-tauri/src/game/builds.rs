@@ -143,15 +143,20 @@ pub struct SourceTree<'a> {
     pub development: bool,
 }
 
-pub(super) fn shadow_ready(exe: &Path) -> bool {
+pub(super) fn shadow_ready(platform: Platform, exe: &Path) -> bool {
     let dir = exe.with_file_name("xenosrecomp");
-    exe.is_file() && ["XenosRecomp", "libdxcompiler.so", "libdxil.so", "shader_common.h"]
-        .iter().all(|name| dir.join(name).is_file())
+    let files: &[&str] = match platform {
+        Platform::Linux => &["XenosRecomp", "libdxcompiler.so", "libdxil.so"],
+        Platform::Windows => &["XenosRecomp.exe", "dxcompiler.dll", "dxil.dll"],
+        Platform::MacOs => &["XenosRecomp", "libdxcompiler.dylib"],
+    };
+    exe.is_file() && dir.join("shader_common.h").is_file()
+        && files.iter().all(|name| dir.join(name).is_file())
 }
 
 /// An incremental build may leave the requested executable older than a
 /// different build. Prefer the requested output until the next discovery.
-pub fn prefer_shadow_output(builds: &mut [Build], repo: &Path, variants: &[String], development: bool) {
+pub fn prefer_shadow_output(builds: &mut [Build], platform: Platform, repo: &Path, variants: &[String], development: bool) {
     let out = repo.join("port/out/build");
     let has = |title| variants.iter().any(|name| name == title);
     let paired = has("base") && has("update");
@@ -160,10 +165,10 @@ pub fn prefer_shadow_output(builds: &mut [Build], repo: &Path, variants: &[Strin
             || !has(if build.update { "update" } else { "base" }) {
             continue;
         }
-        let folder = if paired { "linux-native-shared-016" }
-            else if build.update { "linux-basic-update-016" } else { "linux-basic-016" };
-        let exe = out.join(folder).join("shadow/diablo3");
-        if shadow_ready(&exe) {
+        let kind = if paired { "native-shared" } else if build.update { "basic-update" } else { "basic" };
+        let folder = format!("{}-{kind}-016", platform.build_prefix());
+        let exe = out.join(folder).join("shadow").join(platform.executable());
+        if shadow_ready(platform, &exe) {
             if build.shadow_executable.as_ref() == Some(&build.executable) {
                 build.executable = exe.clone();
             }
@@ -180,12 +185,11 @@ fn discover_tree(builds: &mut Vec<Build>, platform: Platform, root: &Path, label
         let separate = out.join(format!("{prefix}-basic{suffix}-016"));
         let native = out.join(format!("{prefix}-native-shared-016"));
         let title = if update { "update" } else { "base" };
-        let shared = out.join("linux-shared-016").join(title);
-        let native_unshared = out.join("linux-native-016");
+        let shared = out.join(format!("{prefix}-shared-016")).join(title);
+        let native_unshared = out.join(format!("{prefix}-native-016"));
         let shadow = [&separate, &shared, &native_unshared, &native].into_iter()
-            .filter(|_| platform == Platform::Linux)
             .map(|dir| dir.join("shadow").join(platform.executable()))
-            .filter(|exe| shadow_ready(exe))
+            .filter(|exe| shadow_ready(platform, exe))
             .max_by_key(|exe| exe.metadata().and_then(|m| m.modified()).ok());
         for (basic, folder) in [(false, "normal"), (true, "")] {
             // Keep one menu entry per title and mode. A later single-title
@@ -224,7 +228,7 @@ pub fn discover_builds(
                     &installed, Some(&game), "", false);
             }
             variant @ ("base-shadow" | "update-shadow" | "native-shadow")
-                if platform == Platform::Linux && shadow_ready(&installed) =>
+                if shadow_ready(platform, &installed) =>
             {
                 for update in [false, true] {
                     if variant == "native-shadow" || update == variant.starts_with("update") {
@@ -477,9 +481,9 @@ mod tests {
             fs::copy(entry.path(), single.join("xenosrecomp").join(entry.file_name())).unwrap();
         }
         let mut builds = discover();
-        prefer_shadow_output(&mut builds, &root, &["update".into()], false);
+        prefer_shadow_output(&mut builds, Platform::Linux, &root, &["update".into()], false);
         assert!(builds.iter().filter(|b| b.update).all(|b| b.executable.starts_with(&single)));
-        prefer_shadow_output(&mut builds, &root, &["base".into(), "update".into()], false);
+        prefer_shadow_output(&mut builds, Platform::Linux, &root, &["base".into(), "update".into()], false);
         assert!(builds.iter().all(|b| b.executable.starts_with(&shadow)));
         fs::write(native.join("diablo3"), "").unwrap();
         fs::create_dir_all(native.join("normal")).unwrap();

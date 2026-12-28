@@ -13,13 +13,12 @@ use std::{
 pub(crate) const MIN_CMAKE: (u32, u32) = (3, 25);
 
 /// Oldest Clang the SDK and port build with (docs/building-the-game.md).
-pub(crate) const MIN_CLANG_LINUX: u32 = 18;
+pub(crate) const MIN_CLANG_LINUX: u32 = 20;
 
 pub(crate) const MIN_CLANG_WINDOWS: u32 = 22;
 
-/// Apple numbers its Clang by Xcode release (Xcode 16's Apple clang 16 is LLVM 17
-/// based); build_macos.py always compiles with /usr/bin/clang.
-pub(crate) const MIN_CLANG_MACOS: u32 = 16;
+/// SDK 0.16 requires Xcode 26 or newer when using Apple Clang.
+pub(crate) const MIN_CLANG_MACOS: u32 = 17;
 
 /// Where Homebrew (Apple Silicon, then Intel) and MacPorts install. A launcher
 /// opened from Finder gets a PATH without them.
@@ -305,8 +304,8 @@ pub fn detect(platform: Platform, repo: &Path, cmake_choice: &str) -> ToolReport
         "clang",
         match platform {
             Platform::Windows => "LLVM Clang 22+",
-            Platform::Linux => "Clang 18+",
-            Platform::MacOs => "Xcode command line tools (Apple clang 16+)",
+            Platform::Linux => "Clang 20+",
+            Platform::MacOs => "Xcode command line tools (Apple clang 17+)",
         },
         clang.as_deref(),
         if platform == Platform::Windows { "https://github.com/llvm/llvm-project/releases/latest" } else { "" },
@@ -378,6 +377,7 @@ pub fn detect(platform: Platform, repo: &Path, cmake_choice: &str) -> ToolReport
     ToolReport {
         warnings,
         ready,
+        lld: linux.then(|| lookup("ld.lld").is_some()),
         winget: platform == Platform::Windows && tools.iter().any(|t| !t.found) && winget_available(),
         tools,
         sdk,

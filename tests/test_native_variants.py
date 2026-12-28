@@ -143,6 +143,32 @@ class NativeVariantTests(unittest.TestCase):
         for args.title_update in (None, "usa"):
             self.assertEqual(Path(run_linux.launch_command(args, [])[0]), build / "diablo3")
 
+    def test_cross_platform_build_client_uses_sdk_016_for_single_and_paired_shadow(self):
+        for system, host, prefix in [("win32", "win", "win"), ("darwin", "macos", "macos-arm64")]:
+            with (patch.multiple(build_client, HOST=host, WINDOWS=host=="win", MACOS=host=="macos"),
+                  patch.object(sys, "platform", system), patch.object(basic, "NATIVE_PLATFORM", prefix),
+                  patch.object(build_client.build_windows, "add_tool_paths"),
+                  patch.object(build_client, "base_ready", return_value=True),
+                  patch.object(build_client, "update_ready", return_value=True),
+                  patch.object(build_client, "missing_tools", return_value=[]),
+                  patch.object(build_client, "check_free_space"),
+                  patch.object(build_client, "sdk_installed", return_value=True),
+                  patch.object(build_client, "converter_state", return_value="current"),
+                  patch.object(build_client.shutil, "which", side_effect=lambda tool: tool),
+                  patch.object(basic, "stage_shadow"),
+                  patch.object(build_client.game_bin, "stage") as publish,
+                  patch.object(build_client, "run") as run):
+                flags = ["--shadow", "--game-dir", str(self.game)]
+                build_client.main(flags + ["--native-variants", "--shared-guest"])
+                paired = self.root / f"port/out/build/{prefix}-native-shared-016/shadow"
+                publish.assert_called_once_with(paired, self.game, "native", True, "shadow")
+                self.assertIn("-DSOULS_SHARE_NATIVE=ON", run.call_args_list[0].args)
+                self.assertFalse(any("fuse-ld" in str(x) for x in run.call_args_list[0].args))
+                build_client.main(flags + ["--variants", "update"])
+                single = self.root / f"port/out/build/{prefix}-basic-update-016/shadow"
+                publish.assert_called_with(single, self.game, "update", False, "shadow")
+                self.assertIn("diablo3_shadow", run.call_args.args)
+
     def test_apple_silicon_native_toolchain(self):
         args = argparse.Namespace(cmake="cmake", sdk_prefix=self.root)
         with patch.object(basic.sys, "platform", "darwin"), patch.object(basic, "NATIVE_PLATFORM", "macos-arm64"):

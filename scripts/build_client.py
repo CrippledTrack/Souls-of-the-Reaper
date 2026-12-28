@@ -5,8 +5,8 @@ Each step is skipped when its output already exists and verifies, so an
 interrupted build can be resumed with the same command. Progress lines of the
 form ``::step::<n>/<total>::<title>`` are printed for the launcher.
 
-Linux builds use RexGlue 0.16.0 from the SDK submodule by default.
-Use --legacy-sdk for the patched Linux runtime. Independent steps can run
+Builds use RexGlue 0.16.0 from the SDK submodule by default.
+Use --legacy-sdk for the older patched runtime. Independent steps can run
 alongside disc extraction, including the SDK and optional shader converter.
 """
 import argparse
@@ -224,11 +224,11 @@ def sdk_state(args):
     An SDK installed elsewhere with --sdk-prefix is trusted as given: its patches
     are the caller's responsibility.
     """
-    if WINDOWS:
+    if WINDOWS and args.legacy_sdk:
         built = ((args.sdk_prefix / "lib/cmake/rexglue").is_dir()
                  and (args.sdk_source / "out/win-amd64/RelWithDebInfo/rexgluerd.exe").is_file())
     else:
-        built = (args.sdk_prefix / "bin/rexglue").is_file()
+        built = (args.sdk_prefix / ("bin/rexglue.exe" if WINDOWS else "bin/rexglue")).is_file()
     if not built:
         return "missing"
     if not args.legacy_sdk:
@@ -344,7 +344,9 @@ def build_sdk(args):
     """Prepare, build and install the selected SDK."""
     sdk = argparse.Namespace(sdk_source=args.sdk_source, sdk_prefix=args.sdk_prefix, jobs=args.jobs,
                              profile=profile_of(args).id, legacy_sdk=args.legacy_sdk)
-    if WINDOWS:
+    if not args.legacy_sdk:
+        rexglue_basic.build_sdk(sdk, args.cmake, run)
+    elif WINDOWS:
         build_windows.build_sdk(sdk)
     elif MACOS:
         import build_macos
@@ -383,6 +385,9 @@ def build_variant(args, variant, codegen=None):
         codegen.finish()
         generated.add(codegen_kind(variant))
     game = game_update_dir(args) if update else args.game_dir
+    if not args.legacy_sdk and (WINDOWS or MACOS):
+        rexglue_basic.build_single(args, run, game, update, plain)
+        return
     script = "build_windows.py" if WINDOWS else "build_macos.py" if MACOS else "build_linux.py"
     command = [sys.executable, SCRIPTS / script,
                "--game-dir", game, "--sdk-prefix", args.sdk_prefix, "--jobs", args.jobs]
@@ -525,8 +530,6 @@ def plan(args):
                      for tool in profile.tool_status() if not tool["found"]]
     if problems:
         raise BuildError("\n".join(problems))
-    if need_sdk and HOST == "macos" and getattr(args, "native_variants", False):
-        raise BuildError("Use --sdk-prefix with a locally built RexGlue 0.16.0 mac-arm64 SDK.")
     if need_sdk and args.no_sdk_download:
         raise BuildError("The pinned ReXGlue SDK is not built yet and downloading it was not approved."
                          if sdk_state(args) == "missing" else
@@ -626,7 +629,7 @@ def main(argv=None):
                              "own suffixed build folders beside the normal ones")
     parser.add_argument("--sdk-source", type=pathlib.Path,
                         help="SDK checkout (0.16 uses third_party/rexglue-sdk, legacy builds use tools/)")
-    parser.add_argument("--sdk-prefix", type=pathlib.Path, help="SDK install (Linux default: tools/rex016-install)")
+    parser.add_argument("--sdk-prefix", type=pathlib.Path, help="SDK install (default: tools/rex016-install)")
     parser.add_argument("--patcher", type=pathlib.Path, help="Existing d3-patch executable")
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
@@ -643,24 +646,22 @@ def main(argv=None):
                         help="Build basic: the game without the optional PC features or the Shadow renderer. "
                              "Executables without a verified port of those always build this way")
     parser.add_argument("--legacy-sdk", action="store_true",
-                        help="Use the older patched SDK instead of the Linux default, RexGlue 0.16.0")
-    parser.add_argument("--shadow", action="store_true", help="Build the Linux RexGlue 0.16 Shadow renderer")
+                        help="Use the older patched SDK instead of the default, RexGlue 0.16.0")
+    parser.add_argument("--shadow", action="store_true", help="Build the RexGlue 0.16 Shadow renderer")
     parser.add_argument("--native-variants", action="store_true",
-                        help="Build one Linux or Apple Silicon executable per host with SDK-native variant dispatch")
+                        help="Build one executable per host with SDK-native variant dispatch")
     parser.add_argument("--shared-guest", action="store_true",
                         help="Share generated functions across Base and Update on 0.16 (defaults to both)")
     args = parser.parse_args(argv)
     paired = args.native_variants or args.shared_guest
-    mac_native = HOST == "macos" and MACOS_ARCH == "arm64" and args.native_variants
-    # Only Linux and the Apple Silicon native host support the 0.16 SDK.
-    if HOST != "linux" and not mac_native:
-        args.legacy_sdk = True
+    if HOST != "linux" and args.shared_guest and not args.native_variants:
+        parser.error("Use --native-variants with --shared-guest on Windows and macOS")
     if args.legacy_sdk and (paired or args.shadow):
         parser.error("Shadow and shared/native builds require RexGlue 0.16 on a supported platform")
     if not args.legacy_sdk and args.profile != "normal":
         parser.error("Non-normal profiles require --legacy-sdk")
-    if args.shadow and (HOST != "linux" or args.basic or args.data_only):
-        parser.error("--shadow requires a Linux Normal or Extras build")
+    if args.shadow and (args.basic or args.data_only):
+        parser.error("--shadow requires a Normal or Extras build")
     if paired:
         if args.data_only:
             parser.error("A paired build requires a compile step")

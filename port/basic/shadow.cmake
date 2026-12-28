@@ -2,8 +2,8 @@
 # translation units that intercept guest calls need title-specific builds.
 set(shadow_dir "${CMAKE_CURRENT_LIST_DIR}/../src/experiments")
 set(sdk "${CMAKE_CURRENT_LIST_DIR}/../../third_party/rexglue-sdk")
-find_path(shadow_vk_headers vulkan/vulkan.h HINTS "${sdk}/thirdparty/Vulkan-Headers/include" REQUIRED)
-find_library(shadow_vulkan NAMES vulkan REQUIRED)
+find_path(shadow_vk_headers vulkan/vulkan.h HINTS "${sdk}/thirdparty/Vulkan-Headers/include" "$ENV{VULKAN_SDK}/Include" "$ENV{VULKAN_SDK}/include" REQUIRED)
+find_library(shadow_vulkan NAMES vulkan vulkan-1 HINTS "$ENV{VULKAN_SDK}/Lib" "$ENV{VULKAN_SDK}/lib" REQUIRED)
 find_library(shadow_sdl NAMES SDL3 PATHS "${rexglue_DIR}/../.." NO_DEFAULT_PATH REQUIRED)
 
 function(souls_shadow_host target title)
@@ -51,12 +51,18 @@ endfunction()
 function(shadow_aliases target title original result)
     set(generator "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../scripts/shadow_hooks.py")
     set(out "${CMAKE_CURRENT_BINARY_DIR}/${target}_routes")
+    get_filename_component(extension "${original}" LAST_EXT)
+    set(nm "${CMAKE_NM}")
+    if(WIN32)
+        find_program(shadow_nm llvm-nm REQUIRED)
+        set(nm "${shadow_nm}")
+    endif()
     get_target_property(objects ${target} SHADOW_HOOKS)
-    add_custom_command(OUTPUT "${out}.ld" "${out}.cpp"
-        COMMAND Python3::Interpreter "${generator}" "${original}" "${out}" "${title}" "${CMAKE_NM}" ${objects}
+    add_custom_command(OUTPUT "${out}${extension}" "${out}.cpp"
+        COMMAND Python3::Interpreter "${generator}" "${original}" "${out}" "${title}" "${nm}" ${objects}
         DEPENDS "${generator}" "${original}" ${objects}
         COMMAND_EXPAND_LISTS VERBATIM)
     target_sources(${target} PRIVATE "${out}.cpp")
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared")
-    set(${result} "${out}.ld" PARENT_SCOPE)
+    set(${result} "${out}${extension}" PARENT_SCOPE)
 endfunction()

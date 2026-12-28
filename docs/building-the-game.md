@@ -17,6 +17,36 @@ Every step is skipped when its output already exists, so an interrupted build ca
 - **Disc image**: USA Ultimate Evil Edition (`.iso`). Or an already-extracted folder holding `Default.xex` and `CPKs/` (the filename must be exactly `Default.xex`), passed as `--game-dir` instead of `--iso`.
 - **Title update** (optional): the USA update package.
 
+## Testing RexGlue 0.16 on Windows and macOS
+
+These launcher paths are experimental. Use a checkout containing the 0.16
+submodule and build scripts. The Build panel and `scripts/build_client.py`
+build the pinned SDK automatically. Supply the USA disc and update in the
+launcher or use an already staged game folder.
+
+- Windows x64 needs the tools listed [below](#windows). For Shadow, install
+  the Vulkan SDK and keep LLVM’s `llvm-nm` and `clang-cl` on PATH.
+- macOS needs Xcode 26 command line tools (Apple Clang 17+), CMake 3.25+,
+  Ninja, Git, Python 3, the Vulkan loader and MoltenVK. Shadow also requires
+  a device supporting the renderer’s Vulkan features.
+
+With the game and update already extracted, these commands build a combined
+executable for each mode. On Windows use `python` if needed.
+
+```sh
+python3 scripts/build_client.py --native-variants --shared-guest --basic
+python3 scripts/build_client.py --native-variants --shared-guest
+python3 scripts/build_client.py --native-variants --shared-guest --shadow
+```
+
+The launcher looks under `game/bin/windows-x64/` for `diablo3.exe`,
+`diablo3-basic.exe` and `diablo3-shadow.exe`. On macOS it looks under
+`game/bin/macos-arm64/` or `game/bin/macos-x86_64/` without the `.exe` suffix.
+Use **Game Version** to test Base and Update separately. With the Normal and
+Shadow builds present, try **Renderer → Shadow** and **Side by side**.
+The comparison uses Vulkan for the standard window, including on Windows.
+Shared guest builds with separate executables remain Linux-only.
+
 ## Windows
 
 ### Requirements
@@ -37,7 +67,7 @@ python scripts\build_client.py --iso C:\path\to\disc.iso --title-update C:\path\
 
 Drop `--title-update` for a base-only build. `--variants base,update,base-plain,update-plain` selects which executables to compile (`-plain` omits the optional PC features). `--check` validates inputs and lists the remaining steps without building.
 
-### Step by step
+### Legacy Windows build and launch
 
 If you already have an extracted disc in `game\`:
 
@@ -223,7 +253,7 @@ python3 scripts/run_linux.py --shadow --native-variants --shared-guest --title-u
 All three modes require both titles. Each uses the corresponding Normal
 build's default save directories, still separate for Base and Update.
 Replace `--shadow` with `--shadow-side-by-side` at launch to compare output.
-Shadow is available on Linux for Normal and Extras. The
+Shadow is available for Normal and Extras. The
 [renderer notes](../experiments/gpu-layer/RENDERING.md) also describe the
 legacy implementation and its older option names.
 
@@ -314,16 +344,15 @@ the hooks to the selected release's originals. To compile both guest trees
 independently in one PC host, omit `--shared-guest` from the build and launch
 commands. That executable lives in `game/bin/linux-x64/diablo3-native`.
 
-On Linux the Tauri launcher offers **Include Base in the same executable**
-under **Title Update**. It uses the shared native build and can also discover
-separate builds. The Renderer row appears when Shadow is installed. Apple Silicon testing on 0.16.0 is pending.
+The Tauri launcher checks **Include Base in the same executable**
+by default when **Title Update** is selected. Uncheck it to build only Update.
+The launcher can also discover separate builds. The Renderer row appears when Shadow is installed. Apple Silicon testing on 0.16.0 is pending.
 
 #### Apple Silicon Basic benchmark
 
-The native variant prototype on an ARM64 Mac requires Xcode Command
-Line Tools, CMake 3.25 or newer, Ninja and Python 3.9 or newer. Build
-RexGlue 0.16.0 from source and point `--sdk-prefix` at the install folder
-containing `bin/rexglue`. Use the staged Base and USA update folders above.
+For a benchmark that excludes SDK compilation, use an existing ARM64 RexGlue
+0.16.0 install containing `bin/rexglue` and the staged Base and USA update
+folders above. Omit `--sdk-prefix` for an automatic SDK build.
 
 ```sh
 python3 scripts/build_client.py --basic --native-variants --shared-guest \
@@ -404,7 +433,7 @@ Guest cache drives are temporary.
 ### Requirements
 
 - Linux x86-64, Python 3
-- Clang 18+, CMake 3.25+, Ninja, Git
+- Clang 20+, CMake 3.25+, Ninja, Git
 - The SDK's development packages (SDL/Vulkan/X11/Wayland-related; see the SDK repository for your distribution)
 - A Vulkan driver
 

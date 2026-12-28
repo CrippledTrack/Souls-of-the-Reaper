@@ -83,12 +83,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         },
         builds: &builds,
         defaults: &defaults,
-        can_build: platform == Platform::Linux && match &repo {
+        can_build: match &repo {
             Some(root) => root.join("scripts/build_client.py").is_file() && root.join("scripts/rexglue_basic.py").is_file(),
             None => fetched.is_some() && (stable_016 || development),
         },
         can_build_stable: stable_016,
-        can_build_development: platform == Platform::Linux && development,
+        can_build_development: development,
         update_installed: update,
         version: build_info::BuildInfo::current(),
         stable,

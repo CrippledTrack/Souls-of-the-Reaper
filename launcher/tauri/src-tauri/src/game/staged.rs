@@ -15,11 +15,12 @@ struct Record {
     runtime: Vec<PathBuf>,
 }
 
-fn installed(folder: &Path, title: &str, mode: &str) -> Option<PathBuf> {
+fn installed(platform: Platform, folder: &Path, title: &str, mode: &str) -> Option<PathBuf> {
     let candidate = |entry: fs::DirEntry| -> Option<(SystemTime, PathBuf)> {
         let name = entry.file_name();
         let stem = name.to_str()?.strip_suffix(".rexglue-0.16.0.json")?;
-        if stem != "diablo3" && !stem.starts_with("diablo3-") {
+        let base = if platform == Platform::Windows { stem.strip_suffix(".exe")? } else { stem };
+        if base != "diablo3" && !base.starts_with("diablo3-") {
             return None;
         }
         let info: Record = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
@@ -27,7 +28,7 @@ fn installed(folder: &Path, title: &str, mode: &str) -> Option<PathBuf> {
         if (info.title != title && info.title != "native")
             || info.mode != mode
             || !exe.is_file()
-            || (mode == "shadow" && !shadow_ready(&exe))
+            || (mode == "shadow" && !shadow_ready(platform, &exe))
             || !info.runtime.iter().all(|p| folder.join(p).is_file())
         {
             return None;
@@ -52,7 +53,7 @@ pub fn prefer_staged(
     let arch = match platform {
         Platform::Linux => "linux-x64",
         Platform::MacOs => platform.build_prefix(),
-        Platform::Windows => return,
+        Platform::Windows => "windows-x64",
     };
     let (base, update_game) = game_folders(settings, defaults);
     for (update, game, title) in [(false, base, "base"), (true, update_game, "update")] {
@@ -64,9 +65,9 @@ pub fn prefer_staged(
                 root.clone()
             };
             let label = if development { " (Development)" } else { "" };
-            let shadow = installed(&folder, title, "shadow");
+            let shadow = installed(platform, &folder, title, "shadow");
             for (basic, mode) in [(false, "normal"), (true, "basic")] {
-                let normal = installed(&folder, title, mode);
+                let normal = installed(platform, &folder, title, mode);
                 let alternate = shadow.as_ref().filter(|_| !basic);
                 let Some(exe) = normal.as_ref().or(alternate) else {
                     continue;
@@ -93,6 +94,39 @@ pub fn prefer_staged(
 mod tests {
     use super::*;
     use crate::game::{default_folders, test_support::scratch};
+
+    #[test]
+    fn combined_shadow_runtime_uses_the_platforms_own_converter_and_libraries() {
+        for (platform, compiler, libraries) in [
+            (Platform::Windows, "XenosRecomp.exe", &["dxcompiler.dll", "dxil.dll"][..]),
+            (Platform::MacOs, "XenosRecomp", &["libdxcompiler.dylib"][..]),
+        ] {
+            let root = scratch(platform.name());
+            let game = root.join("game");
+            let arch = if platform == Platform::Windows { "windows-x64" } else { platform.build_prefix() };
+            let folder = game.join("bin").join(arch);
+            let converter = folder.join("xenosrecomp");
+            fs::create_dir_all(&converter).unwrap();
+            let defaults = default_folders(platform, &root, &root);
+            let settings = Settings { game_dir: game.display().to_string(), ..Settings::default() };
+            let exe = platform.executable().replace("diablo3", "diablo3-shadow");
+            fs::write(folder.join(&exe), "").unwrap();
+            fs::write(folder.join(format!("{exe}.rexglue-0.16.0.json")),
+                      r#"{"title":"native","mode":"shadow","runtime":[]}"#).unwrap();
+            fs::write(converter.join(compiler), "").unwrap();
+            fs::write(converter.join("shader_common.h"), "").unwrap();
+            let mut builds = vec![];
+            prefer_staged(&mut builds, platform, &settings, &defaults);
+            assert!(builds.is_empty());
+            for name in libraries {
+                fs::write(converter.join(name), "").unwrap();
+            }
+            prefer_staged(&mut builds, platform, &settings, &defaults);
+            assert_eq!(builds.len(), 4);
+            assert!(builds.iter().all(|b| b.executable == folder.join(&exe)
+                && b.shadow_executable.as_ref() == Some(&b.executable)));
+        }
+    }
 
     #[test]
     fn custom_game_folder_supports_combined_basic_shadow_and_development() {

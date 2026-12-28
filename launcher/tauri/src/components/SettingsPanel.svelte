@@ -2,14 +2,28 @@
   import { uiState } from '../js/state.js';
   import type { Build, Context } from '../js/types';
 
-  let { ctx, openBuild }: { ctx: Context; openBuild: () => void } = $props();
+  let { ctx, openBuild, opened = $bindable(false) }: { ctx: Context; opened: boolean; openBuild: () => void } = $props();
   let panel: HTMLElement;
-  let opened = $state(false);
   let driver = $state('');
   let builds = $state.raw<Build[]>([]);
   const folders = ['gameDir', 'userDataRoot', 'userDataRootUpdate', 'userDataRootDevelopment', 'userDataRootUpdateDevelopment'];
   const fields = [...folders, 'vulkanDevice'];
   const field = (id: string) => panel.querySelector<HTMLInputElement>('#' + id)!;
+
+  // One native executable can serve both releases, with and without Extras.
+  function listBuilds(found: Build[]) {
+    const files = new Map<string, string[]>();
+    function add(path: string, label: string) {
+      const labels = files.get(path) ?? [];
+      labels.push(label);
+      files.set(path, labels);
+    }
+    for (const b of found) {
+      if (b.executable !== b.shadowExecutable) add(b.executable, b.label);
+      if (b.shadowExecutable) add(b.shadowExecutable, b.label + ' (Shadow)');
+    }
+    return Array.from(files, ([path, labels]) => labels.join(' / ') + ': ' + path).join('\n');
+  }
 
   export function showBuilds(found: Build[]) {
     builds = ctx.caps.builds = found;
@@ -31,6 +45,7 @@
     }
     driver = ctx.settings.videoDriver ?? '';
     opened = true;
+    panel.scrollTop = 0;
   }
 
   async function save() {
@@ -74,10 +89,7 @@
     <label><span>{t('settings.saveDir.development')}</span><input id="userDataRootDevelopment" type="text" spellcheck="false"></label>
     <label><span>{t('settings.updateSaveDir.development')}</span><input id="userDataRootUpdateDevelopment" type="text" spellcheck="false"></label>
   </fieldset>
-  <div class="field"><span>{t('settings.buildsFound')}</span><pre id="buildList">{builds.length ? builds.map(b => [
-    b.executable !== b.shadowExecutable && b.label + ': ' + b.executable,
-    b.shadowExecutable && b.label + ' (Shadow): ' + b.shadowExecutable,
-  ].filter(Boolean).join('\n')).join('\n') : ctx.t('settings.buildsFound.none')}</pre></div>
+  <div class="field"><span>{t('settings.buildsFound')}</span><pre id="buildList">{builds.length ? listBuilds(builds) : ctx.t('settings.buildsFound.none')}</pre></div>
   <p>{t('settings.help')}</p>
   <p id="launcherVersion">{ctx.caps.version ? ctx.t('settings.version', { version: ctx.caps.version.label + ' · ReXGlue 0.16.0' }) : ''}</p>
   <div class="acts">

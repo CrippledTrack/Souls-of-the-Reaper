@@ -3,24 +3,25 @@
   import type { Build, BuildRequest, Context, ToolReport } from '../js/types';
   import { uiState } from '../js/state.js';
 
-  let { ctx, showBuilds, busy = $bindable(false) }: {
-    ctx: Context; showBuilds: (builds: Build[]) => void; busy: boolean;
+  let { ctx, showBuilds, busy = $bindable(false), opened = $bindable(false) }: {
+    ctx: Context; showBuilds: (builds: Build[]) => void; busy: boolean; opened: boolean;
   } = $props();
   const { t, caps, host, settings, rules, describe, showStatus } = untrack(() => ctx);
   const offersDevelopment = !!caps.standalone && caps.canBuildDevelopment === true;
   const developmentOnly = offersDevelopment && caps.canBuildStable === false;
   let channel = $state(developmentOnly ? 'development' : 'stable');
-  let opened = $state(false);
+  let panel: HTMLElement;
+  let prompt: HTMLElement;
+  let decline: HTMLButtonElement;
   let iso: HTMLInputElement;
   let titleUpdate: HTMLInputElement;
   let cmake: HTMLInputElement;
   let update = $state(!!caps.updateInstalled || !!settings.buildTitleUpdate?.trim());
-  let both = $state(false);
+  let both = $state(true);
   let extras = $state(true);
   let shadow = $state(false);
-  const useShadow = $derived(caps.platform === 'linux' && extras && shadow);
-  const canPair = $derived(caps.platform === 'linux' && update);
-  const titles = $derived(canPair && both ? ['base', 'update'] : [update ? 'update' : 'base']);
+  const useShadow = $derived(extras && shadow);
+  const titles = $derived(update && both ? ['base', 'update'] : [update ? 'update' : 'base']);
   const summary = $derived(titles.length === 2 ? (extras ? 'build.summary.both' : 'build.summary.bothPlain')
     : update ? (extras ? 'build.summary.update' : 'build.summary.updatePlain')
     : (extras ? 'build.summary.base' : 'build.summary.basePlain'));
@@ -28,6 +29,10 @@
   let job = $state<'build' | 'install' | null>(null);
   let step = $state('');
   let logBox: HTMLElement;
+  let stepBox: HTMLElement;
+  $effect(() => {
+    if (opened && step && !question) stepBox.scrollIntoView?.({ block: 'nearest' });
+  });
   const lines: string[] = [];
   const warnings: string[] = [];
   let output = $state('');
@@ -39,11 +44,17 @@
     iso.value = settings.buildIso ?? '';
     titleUpdate.value = settings.buildTitleUpdate ?? '';
     cmake.value = settings.buildCmake ?? '';
+    step = '';
+    report = undefined;
+    clearLog();
     opened = true;
+    tick().then(() => { panel.scrollTop = 0; iso.focus({ preventScroll: true }); });
     checkTools();
   }
 
-  function close() {
+  export function close() {
+    if (busy) return;
+    ++checkId;
     opened = false;
     answer?.(false);
   }
@@ -54,6 +65,7 @@
       if (path) {
         field.value = path;
         if (kind === 'titleUpdate') update = true;
+        if (kind === 'cmake') await checkTools();
       }
     } catch (error) { step = describe(error); }
   }
@@ -64,7 +76,9 @@
     let result: ToolReport | null = null;
     try { result = await host.invoke('check_build_tools', { cmake: cmake.value.trim(), channel }) || null; }
     catch (error) { if (id === checkId) step = describe(error); }
-    if (id === checkId) report = result;
+    // Closing or reopening the panel invalidates any outstanding preflight.
+    if (id !== checkId) return undefined;
+    report = result;
     return result;
   }
 
@@ -101,6 +115,11 @@
     if (converter) parts.push(t('build.download.converter'));
     question = t(parts.length > 1 ? 'build.download.questionMany' : 'build.download.questionOne',
       { needs: parts.join(t('build.download.and')) });
+    tick().then(() => {
+      if (!question) return;
+      prompt.scrollIntoView?.({ block: 'nearest' });
+      decline.focus({ preventScroll: true });
+    });
     return new Promise<boolean>(resolve => {
       answer = approved => { answer = undefined; question = ''; resolve(approved); };
     });
@@ -166,6 +185,11 @@
     setStep(t('build.step.checkingTools'));
     // An unavailable check (null) is left to the host, which checks again before it runs anything.
     const report = await checkTools();
+    if (report === undefined) return;
+    if (titles.length === 2 && report?.lld === false) {
+      setStep(t('build.tools.lld'));
+      return;
+    }
     if (report && !report.ready) {
       setStep(t('build.step.installMissing'));
       return;
@@ -173,6 +197,7 @@
     const converter = !!request.shadow && !report?.converter?.installed;
     if (report && (report.sources || !report.sdk.installed || converter)) {
       const agreed = await askDownloads(report, converter);
+      if (!opened) return;
       if (!agreed) { setStep(t('build.step.declined')); return; }
       request.downloadSdk = !report.sdk.installed || converter;
       request.downloadSources = Boolean(report.sources);
@@ -201,20 +226,20 @@
 
 </script>
 
-<div id="buildPanel" class="panel" hidden={!opened} aria-label={t('build.title')}>
+<div id="buildPanel" bind:this={panel} class="panel" hidden={!opened} aria-label={t('build.title')}>
   <h2>{t('build.title')}</h2>
   <p id="buildIntro">{t(caps.platform === 'windows' ? 'build.intro.windows'
     : caps.platform === 'macos' ? 'build.intro.macos' : 'build.intro')}</p>
   <label><span>{t('build.iso')}</span><span class="pick">
-    <input id="buildIso" bind:this={iso} disabled={busy} type="text" spellcheck="false">
-    <button type="button" data-pick="iso" disabled={busy} onclick={() => pick('iso', iso)}
+    <input id="buildIso" bind:this={iso} disabled={!!job} type="text" spellcheck="false">
+    <button type="button" data-pick="iso" disabled={!!job} onclick={() => pick('iso', iso)}
       aria-label={t('build.iso.browse')}>…</button>
   </span></label>
   <label><span>{t('build.titleUpdate')}</span><span class="pick">
-    <input id="buildTitleUpdate" type="text" spellcheck="false" bind:this={titleUpdate} disabled={busy}
+    <input id="buildTitleUpdate" type="text" spellcheck="false" bind:this={titleUpdate} disabled={!!job}
       onchange={() => { if (titleUpdate.value.trim()) update = true; }}
       placeholder={t('build.titleUpdate.placeholder')}>
-    <button type="button" data-pick="titleUpdate" disabled={busy} onclick={() => pick('titleUpdate', titleUpdate)}
+    <button type="button" data-pick="titleUpdate" disabled={!!job} onclick={() => pick('titleUpdate', titleUpdate)}
       aria-label={t('build.titleUpdate.browse')}>…</button>
   </span></label>
   <div id="versionRow" class="field" hidden={!offersDevelopment || developmentOnly}>
@@ -232,19 +257,17 @@
   </div>
   <fieldset id="buildVariants"><legend>{t('build.what')}</legend>
     <label><input id="optUpdate" type="checkbox" bind:checked={update} disabled={!!job}><span>{t('build.option.update')}</span></label>
-    <label id="bothRow" hidden={!canPair}><input id="optBoth" type="checkbox" bind:checked={both} disabled={!!job}><span>{t('build.option.both')}</span></label>
+    <label id="bothRow" hidden={!update}><input id="optBoth" type="checkbox" bind:checked={both} disabled={!!job}><span>{t('build.option.both')}</span></label>
     <label><input id="optExtras" type="checkbox" bind:checked={extras} disabled={!!job}><span>{t('build.option.extras')}</span></label>
-    {#if caps.platform === 'linux'}
-      <label><input id="optShadow" type="checkbox" checked={useShadow} disabled={!extras || !!job}
+    <label><input id="optShadow" type="checkbox" checked={useShadow} disabled={!extras || !!job}
         onchange={e => shadow = e.currentTarget.checked}><span>{t('build.option.shadow')}</span></label>
-    {/if}
     <p id="buildSummary">{[t(summary), useShadow ? t('build.summary.shadow') : '', update ? t('build.summary.overlay') : '',
       !caps.standalone ? '' : channel === 'development' ? t('build.summary.development', { commit: caps.version?.label ?? '' })
         : caps.stable ? t('build.summary.stable', { tag: caps.stable.tag }) : ''].filter(Boolean).join(' ')}</p>
   </fieldset>
   <label id="cmakeLabel" hidden={caps.platform === 'windows'}><span>{t('build.cmake')}</span><span class="pick">
-    <input id="buildCmake" type="text" spellcheck="false" bind:this={cmake} disabled={busy} onchange={checkTools}>
-    <button type="button" data-pick="cmake" disabled={busy} onclick={() => pick('cmake', cmake)}
+    <input id="buildCmake" type="text" spellcheck="false" bind:this={cmake} disabled={!!job} onchange={checkTools}>
+    <button type="button" data-pick="cmake" disabled={!!job} onclick={() => pick('cmake', cmake)}
       aria-label={t('build.cmake.browse')}>…</button>
   </span></label>
   {#snippet tool(ok: boolean, text: string, note: string, url?: string)}
@@ -260,6 +283,9 @@
           {@render tool(item.found, item.label, describe(item.note), item.url)}
         {/each}
         {#each report.warnings ?? [] as warning}<li class="warn">! {describe(warning)}</li>{/each}
+        {#if titles.length === 2 && report.lld !== undefined}
+          {@render tool(report.lld, 'ld.lld', t('build.tools.lld'))}
+        {/if}
         {#if report.sources}
           {@render tool(false, t('build.tools.sources', { commit: report.sources.commit.slice(0, 8) }), t('build.tools.sources.note'))}
         {/if}
@@ -274,21 +300,21 @@
     </ul>
   </div>
   <div id="wingetRow" hidden={job === 'install' || !missing.length}>
-    <button id="installTools" type="button" onclick={install}>{t('build.winget.install')}</button>
+    <button id="installTools" disabled={!!job} type="button" onclick={install}>{t('build.winget.install')}</button>
     <small id="wingetNote">{t('build.winget.note', { tools: missing.map(item => item.label).join(', ') })}
       {missing.some(item => item.id === 'msvc') ? t('build.winget.visualStudio') : ''}</small>
   </div>
   <pre id="buildLog" bind:this={logBox}>{output}</pre>
-  <div id="sdkPrompt" role="alertdialog" aria-label={t('build.download.title')} hidden={!question}>
+  <div id="sdkPrompt" bind:this={prompt} role="alertdialog" aria-label={t('build.download.title')} hidden={!question}>
     <span id="sdkPromptText">{question}</span>
     <div class="acts">
-      <button id="sdkNo" onclick={() => answer?.(false)}>{t('build.download.no')}</button>
+      <button id="sdkNo" bind:this={decline} onclick={() => answer?.(false)}>{t('build.download.no')}</button>
       <button id="sdkYes" onclick={() => answer?.(true)}>{t('build.download.yes')}</button>
     </div>
   </div>
-  <div id="buildStep" role="status" aria-live="polite">{step}</div>
+  <div id="buildStep" bind:this={stepBox} role="status" aria-live="polite">{step}</div>
   <div class="acts">
-    <button id="recheckTools" disabled={busy} onclick={checkTools}>{t('build.checkTools')}</button>
+    <button id="recheckTools" disabled={!!job} onclick={checkTools}>{t('build.checkTools')}</button>
     <button id="closeBuild" disabled={busy} onclick={close}>{t('common.close')}</button>
     <button id="cancelBuild" hidden={!busy || job !== 'build'} onclick={cancel}>{t('build.cancel')}</button>
     <button id="startBuild" hidden={busy} disabled={!!job} onclick={start}>{t('build.start')}</button>

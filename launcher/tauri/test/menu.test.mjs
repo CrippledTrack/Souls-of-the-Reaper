@@ -232,3 +232,60 @@ test('A Shadow-only host offers Shadow and comparison without a stock executable
   p.next('Renderer');
   assert.equal(p.row('Renderer').value, 'Shadow');
 });
+
+test('Only one tooltip opens, fits the viewport and dismisses with Escape', async () => {
+  const { doc, row, dom } = tauriPage({ platform: 'windows' });
+  const visible = () => doc.querySelectorAll('[role=tooltip].visible');
+  assert.equal(visible().length, 0);
+  const first = row('Game Version').row;
+  const second = row('Renderer').row;
+  for (const [el, top] of [[first, 18], [second, 140]]) {
+    const tip = el.querySelector('.tip');
+    assert.equal(el.getAttribute('aria-describedby'), tip.id);
+    el.getBoundingClientRect = () => ({ left: 70, right: 430, top, bottom: top + 38 });
+    Object.defineProperty(tip, 'offsetHeight', { value: 65 });
+  }
+  first.dispatchEvent(new dom.window.MouseEvent('pointerover', { bubbles: true }));
+  assert.equal(visible().length, 1);
+  assert.ok(parseInt(visible()[0].style.top) > 56);
+  first.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  await tick();
+  assert.equal(doc.activeElement, second);
+  assert.equal(visible().length, 1);
+  assert.equal(visible()[0], second.querySelector('.tip'));
+  assert.ok(parseInt(visible()[0].style.top) + 65 < 140);
+  second.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(visible().length, 0);
+});
+
+test('Shadow and comparison use the detected host on Windows and macOS', async () => {
+  for (const platform of ['windows', 'macos']) {
+    const dual = { ...BUILDS[1], shadowExecutable: '/shadow/diablo3' };
+    const p = tauriPage({ platform, builds: [dual] });
+    if (platform === 'windows') {
+      assert.equal(p.row('Renderer').value, 'D3D12');
+      p.next('Renderer');
+    }
+    assert.equal(p.row('Renderer').value, 'Vulkan');
+    p.next('Renderer');
+    assert.equal(p.row('Renderer').value, 'Shadow');
+    assert.equal(p.row('Render Path'), undefined);
+    p.next('Renderer');
+    assert.equal(p.row('Renderer').value, 'Side by side');
+    assert.equal(p.row('Render Path').value, 'FBO');
+    p.click(p.doc.getElementById('playBtn'));
+    await tick();
+    assert.equal(p.calls.find(c => c.command === 'launch_game').args.options.backend, 'compare');
+    const only = tauriPage({ platform, builds: [{ ...dual, executable: dual.shadowExecutable }] });
+    assert.equal(only.row('Renderer').value, 'Shadow');
+    assert.equal(only.row('Render Path'), undefined);
+  }
+});
+
+test('Invalid language and D3D12 path from stale settings fall back safely', async () => {
+  const p = tauriPage({ platform: 'windows', saved: { lang: -1, path: 3 } });
+  assert.equal(p.row('Render Path').value, 'RTV');
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  assert.equal(p.calls.find(c => c.command === 'launch_game').args.options.lang, 0);
+});

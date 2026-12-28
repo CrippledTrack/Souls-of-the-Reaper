@@ -12,6 +12,7 @@
   import { createI18n, describe } from './js/i18n.js';
   import { LANGS } from './js/languages.js';
   import { buildLaunchConfig } from './js/launch-config.js';
+  import { menuHints } from './js/menu-hints';
   import { createMainView } from './js/menu.js';
   import { createProfiles } from './js/profiles.js';
   import { createRules, createState, migrateFps, uiState } from './js/state.js';
@@ -55,13 +56,23 @@
   let panel: SettingsPanel;
   let build: BuildPanel;
   let busy = $state(false);
+  let setupOpen = $state(false);
+  let buildOpen = $state(false);
+  const panelOpen = $derived(setupOpen || buildOpen);
+
+  function dismissPanel(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    if (buildOpen) build.close();
+    else if (setupOpen) panel.hide();
+  }
 
   function snapshot() {
-    return { name: choices.view, rows: choices.view === 'main' ? main.rows() : [], play: t('menu.play') };
+    return { name: choices.view, canPlay: !!caps.builds.length, rows: choices.view === 'main' ? main.rows() : [], play: t('menu.play') };
   }
   let view = $state.raw(snapshot());
 
   $effect(() => {
+    if (panelOpen) return;
     const selector = view.name === 'main' ? '.opt-row.active' : '.opt-row';
     menu.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   });
@@ -105,7 +116,7 @@
   }
 
   async function play() {
-    if (launching || !savePrompt) return;
+    if (launching || panelOpen || !caps.builds.length || !savePrompt) return;
     flash = true;
     window.setTimeout(() => flash = false, 220);
     launching = true;
@@ -127,11 +138,11 @@
   }
 </script>
 
-<svelte:document onclick={externalLink} />
+<svelte:document onclick={externalLink} onkeydown={dismissPanel} />
 <div class="stage">
   <div id="launchStatus" role="status" aria-live="polite">{status}</div>
-  <SettingsPanel {ctx} bind:this={panel} openBuild={() => { panel.hide(); build.openBuild(); }} />
-  <BuildPanel {ctx} bind:this={build} bind:busy showBuilds={found => panel.showBuilds(found)} />
+  <SettingsPanel {ctx} bind:this={panel} bind:opened={setupOpen} openBuild={() => { panel.hide(); build.openBuild(); }} />
+  <BuildPanel {ctx} bind:this={build} bind:opened={buildOpen} bind:busy showBuilds={found => panel.showBuilds(found)} />
   <Prompt id="savePrompt" title={t('saves.title')} bind:this={savePrompt}>
     {#snippet children(answer)}
       <button id="saveCancel" onclick={() => answer(null)}>{t('common.cancel')}</button>
@@ -146,7 +157,7 @@
     {/snippet}
   </Prompt>
   <div class="winctl">
-    <button id="setupBtn" disabled={busy} onclick={() => panel.toggle()} class="wbtn" type="button"
+    <button id="setupBtn" disabled={buildOpen} onclick={() => panel.toggle()} class="wbtn" type="button"
       aria-label={t('settings.title')} title={t('settings.title')}>
       <span class="wico wico-gear">⚙</span>
     </button>
@@ -155,15 +166,15 @@
       <span class="wico wico-close"></span>
     </button>
   </div>
-  <LanguageMenu {ctx} selected={language} />
-  <div class="inner">
+  <LanguageMenu {ctx} selected={language} disabled={panelOpen} />
+  <div class="inner" inert={panelOpen}>
     <div class="head" id="dragHead" role="presentation" onpointerdown={e => { if (e.button === 0) windowAction('dragStart'); }}>
       <p class="eyebrow">Diablo III · Reaper of Souls</p>
       <h1 class="title">Souls<i>·</i>of<i>·</i>the<i>·</i>Reaper</h1>
       <div class="flourish"><span class="gem"></span></div>
     </div>
     <div class="midwrap">
-      <div class="plaque" id="menu" bind:this={menu}>
+      <div class="plaque" id="menu" bind:this={menu} {@attach menuHints}>
         {#if view.name === 'main'}
           {#each view.rows as row (row.key)}
             <MenuRow label={row.label} rowKey={row.key} value={row.value} tip={row.tip}
@@ -178,14 +189,14 @@
             {#if view.name === 'profiles' && ctx.profiles}
               <Profiles {ctx} profiles={ctx.profiles} />
             {:else}
-              <Remap {ctx} />
+              <Remap {ctx} disabled={panelOpen} />
             {/if}
           {/key}
         {/if}
       </div>
     </div>
     <div class="foot">
-      <button class="play" id="playBtn" disabled={launching || busy} onclick={play} style:color={flash ? '#fff6df' : ''}>{view.play}</button>
+      <button class="play" id="playBtn" disabled={launching || busy || !view.canPlay} onclick={play} style:color={flash ? '#fff6df' : ''}>{view.play}</button>
       <a class="fontlink"
         href="https://fernandoforeroart.com/old-fenris-diablo-iv-official-font" target="_blank" rel="noopener"
         title={t('credit.font')} aria-label={t('credit.font.visit')}>

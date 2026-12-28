@@ -23,7 +23,7 @@ pub struct Settings {
     /// The profile Player 1 plays (its XUID, in the chosen build's save folder);
     /// "ingame" lets the player choose in game, empty means not chosen yet.
     pub profile: String,
-    /// Linux only; -1 lets the SDK choose.
+    /// Vulkan adapter index. Use -1 for automatic selection.
     pub vulkan_device: i32,
     /// Linux display server: "" (automatic), "wayland" or "x11".
     pub video_driver: String,

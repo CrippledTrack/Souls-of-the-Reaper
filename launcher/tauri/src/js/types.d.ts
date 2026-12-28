@@ -157,6 +157,7 @@ export interface ToolReport {
   warnings?: HostText[];
   ready: boolean;
   winget?: boolean;
+  lld?: boolean;
 }
 
 /** A pinned component the build fetches and builds once (Rust: tools::Sdk). */
@@ -214,7 +215,7 @@ export interface Rules {
   /** The Vulkan rows apply (always on Linux and macOS). */
   vk(): boolean;
   curBuild(): Build | null;
-  linuxRenderer(): number;
+  shadowMode(): number;
   extras(): boolean;
   /** The selected build offers Button Icons. */
   glyphs(): boolean;

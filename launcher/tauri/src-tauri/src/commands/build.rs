@@ -59,9 +59,6 @@ pub async fn start_build(
     settings: Settings,
     request: BuildRequest,
 ) -> Result<Vec<Build>, Message> {
-    if host.platform != Platform::Linux {
-        return Err(msg!("err.build.requires016"));
-    }
     // Held until this returns. A second build is turned away here, before the
     // tool check and the source fetch, not when the script would start.
     let claim = host.inner().job.claim(true)?;
@@ -183,7 +180,7 @@ pub async fn start_build(
     }
     let mut builds = host.discover();
     if request.shadow {
-        game::prefer_shadow_output(&mut builds, &repo, &request.variants,
+        game::prefer_shadow_output(&mut builds, host.platform, &repo, &request.variants,
             request.channel == crate::host::DEVELOPMENT);
     }
     game::prefer_staged(&mut builds, host.platform, &settings, &host.defaults);

@@ -55,7 +55,7 @@ def normalize(body, native=False):
 
 def parse_shard(path, native=False):
     anonymous = NATIVE_SUB if native else SUB
-    header, *functions = path.read_bytes().split(START)
+    header, *functions = path.read_bytes().replace(b'\r\n', b'\n').split(START)
     if not functions or not re.fullmatch(rb'#include "diablo3_funcs\.\d+\.h"\s*', header):
         raise ValueError(f'unexpected shard format in {path}')
     parsed = []
@@ -97,8 +97,8 @@ def write(path, data):
 
 def check_registration(folder, native=False):
     """The compact registrar must replay the SDK calls in exactly the same order."""
-    init = (folder / 'diablo3_init.cpp').read_bytes()
-    register = (folder / 'diablo3_register.cpp').read_bytes()
+    init = (folder / 'diablo3_init.cpp').read_bytes().replace(b'\r\n', b'\n')
+    register = (folder / 'diablo3_register.cpp').read_bytes().replace(b'\r\n', b'\n')
     prefix = folder.name.encode() + b'_' if native else b''
     _, start, entries = init.partition(b'const PPCFuncMapping %skPPCFuncMappings[] = {\n' % prefix)
     entries, end, _ = entries.partition(b'\t{ 0, nullptr }\n};')
@@ -120,7 +120,7 @@ def split(root, out, workers=1, profiles=None, native=False):
     configs = []
     header = 'diablo3_image.h' if native else 'diablo3_pch.h'
     for variant in ('base', 'update'):
-        pch = (root / variant / header).read_bytes()
+        pch = (root / variant / header).read_bytes().replace(b'\r\n', b'\n')
         if native:
             pch = pch.replace(variant.encode() + b'_kPPC', b'kPPC')
         config, count = SIZE.subn(b'', pch)
@@ -219,6 +219,10 @@ extern const int guest_imm[];
         if sys.platform == 'darwin':
             write(out / 'aliases.list', b''.join(b'_%s _%s\n_%s _%s\n' % (dest, a, dest, b)
                                                 for a, b, dest in aliases))
+        elif sys.platform == 'win32':
+            # Keep the COFF aliases in a response file to avoid the command line limit.
+            write(out / 'aliases.rsp', b''.join(b'/alternatename:%s=%s\n/alternatename:%s=%s\n'
+                                               % (a, dest, b, dest) for a, b, dest in aliases))
         else:
             write(out / 'aliases.ld', b''.join(b'%s = %s;\n%s = %s;\n' % (a, dest, b, dest)
                                               for a, b, dest in aliases))

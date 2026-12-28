@@ -120,13 +120,13 @@ body{color-scheme:dark;background:#010101;color:var(--bone);font-family:var(--bo
 .opt-val.dup{color:#d9502f;text-shadow:0 0 6px rgba(217,80,47,.6)}
 @keyframes d3pulse{0%,100%{opacity:1}50%{opacity:.35}}
 
-.tip{position:absolute;left:50%;bottom:100%;transform:translateX(-50%) translateY(-6px);
-  width:200px;max-width:70vw;padding:7px 10px;background:rgba(8,6,5,.97);
+.tip{position:fixed;transform:translateX(-50%);
+  width:min(280px,calc(100vw - 24px));padding:8px 11px;background:#100d0a;
   border:1px solid rgba(122,106,76,.35);box-shadow:0 6px 18px rgba(0,0,0,.55);
-  font-family:var(--data);font-size:10px;line-height:1.35;color:var(--bone);
+  font-family:var(--data);font-size:11px;line-height:1.45;color:#e2d7bd;
   text-align:center;text-transform:none;letter-spacing:0;
   opacity:0;visibility:hidden;pointer-events:none;transition:opacity .15s;z-index:6}
-.opt-row:hover .tip,.opt-row:focus-visible .tip{opacity:1;visibility:visible}
+.tip.visible{opacity:1;visibility:visible}
 
 .winctl{position:absolute;top:14px;right:8px;z-index:5}
 .wbtn{-webkit-appearance:none;appearance:none;outline:none;

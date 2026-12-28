@@ -67,11 +67,11 @@ test('Building streams progress, saves inputs and adds the new build to Game Ver
   await tick();
   assert.equal(doc.getElementById('buildTitleUpdate').value, '/isos/title-update');
   assert.equal(doc.getElementById('optUpdate').checked, true, 'choosing a title update selects it');
-  assert.match(doc.getElementById('buildSummary').textContent, /^Will compile: Update\./);
+  assert.match(doc.getElementById('buildSummary').textContent, /^Will compile Base and Update together\./);
   click(doc.getElementById('startBuild'));
   await tick();
   const { request, settings } = calls.find(c => c.command === 'start_build').args;
-  assert.deepEqual(JSON.parse(JSON.stringify(request)), { iso: '/isos/d3.iso', titleUpdate: '/isos/title-update', cmake: '', variants: ['update'], downloadSdk: false, downloadSources: false, channel: 'stable' });
+  assert.deepEqual(JSON.parse(JSON.stringify(request)), { iso: '/isos/d3.iso', titleUpdate: '/isos/title-update', cmake: '', variants: ['base', 'update'], downloadSdk: false, downloadSources: false, channel: 'stable' });
   assert.equal(settings.buildIso, '/isos/d3.iso');
   assert.equal(doc.getElementById('playBtn').disabled, true);
   assert.equal(doc.getElementById('cancelBuild').hidden, false);
@@ -127,9 +127,9 @@ test('The Build panel asks what to build and summarises it', () => {
   assert.equal(doc.getElementById('optBase'), null, 'Base is not a separate choice');
   assert.match(summary(), /^Will compile: Base\.$/);
   tick1(doc, doc.getElementById('optUpdate'), true);
-  assert.match(summary(), /^Will compile: Update\. The update runs on top of the base game/);
+  assert.match(summary(), /^Will compile Base and Update together\. The update runs on top of the base game/);
   tick1(doc, doc.getElementById('optExtras'), false);
-  assert.match(summary(), /^Will compile: Update \(no extras\)\./);
+  assert.match(summary(), /^Will compile Base and Update together \(no extras\)\./);
 });
 
 test('Choosing a title update package selects the update build', () => {
@@ -140,14 +140,14 @@ test('Choosing a title update package selects the update build', () => {
   assert.equal(doc.getElementById('optUpdate').checked, true);
 });
 
-test('Linux can combine both releases in one PC or Basic executable', async () => {
+test('Linux combines both releases by default in one PC or Basic executable', async () => {
   for (const extras of [true, false]) {
     const { doc, click, calls } = tauriPage({ caps: { platform: 'linux' }, builds: [],
       responses: { start_build: async () => [] } });
     assert.equal(doc.getElementById('bothRow').hidden, true);
     tick1(doc, doc.getElementById('optUpdate'), true);
     assert.equal(doc.getElementById('bothRow').hidden, false);
-    tick1(doc, doc.getElementById('optBoth'), true);
+    assert.equal(doc.getElementById('optBoth').checked, true);
     tick1(doc, doc.getElementById('optExtras'), extras);
     assert.match(doc.getElementById('buildSummary').textContent, /Base and Update together/);
     click(doc.getElementById('startBuild'));
@@ -157,13 +157,29 @@ test('Linux can combine both releases in one PC or Basic executable', async () =
   }
 });
 
-test('Build requests carry the matching variant: only the update when it is ticked', async () => {
+test('Linux can opt out of including Base and build just the update', async () => {
   const { doc, click, calls } = tauriPage({ builds: [], responses: { start_build: async () => [] } });
   tick1(doc, doc.getElementById('optUpdate'), true);
+  tick1(doc, doc.getElementById('optBoth'), false);
   tick1(doc, doc.getElementById('optExtras'), false);
   click(doc.getElementById('startBuild'));
   await tick(); await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c => c.command === 'start_build').args.request.variants)), ['update-plain']);
+});
+
+test('Windows and macOS can build both titles with Shadow', async () => {
+  for (const platform of ['windows', 'macos']) {
+    const { doc, click, calls } = tauriPage({ platform, builds: [], settings: { updateInstalled: true },
+      responses: { start_build: async () => [] } });
+    assert.equal(doc.getElementById('bothRow').hidden, false);
+    assert.equal(doc.getElementById('optBoth').checked, true);
+    tick1(doc, doc.getElementById('optShadow'), true);
+    click(doc.getElementById('startBuild'));
+    await tick(); await tick();
+    const { request } = calls.find(c => c.command === 'start_build').args;
+    assert.equal(request.shadow, true);
+    assert.deepEqual(Array.from(request.variants), ['base', 'update']);
+  }
 });
 
 test('update already installed opens the Build panel on the update', () => {
@@ -298,6 +314,21 @@ test('A missing SDK is only downloaded after the user agrees', async () => {
   assert.equal(calls.find(c => c.command === 'start_build').args.request.downloadSdk, true);
 });
 
+test('Closing Build while checking tools prevents a hidden build', async () => {
+  let finish;
+  const { doc, click, calls } = tauriPage({ builds: [], responses: {
+    check_build_tools: () => new Promise(resolve => { finish = resolve; }),
+    start_build: async () => [],
+  } });
+  click(doc.getElementById('startBuild'));
+  assert.equal(doc.getElementById('buildIso').disabled, true);
+  click(doc.getElementById('closeBuild'));
+  finish({ ready: true, tools: [], sdk: SDK(true) });
+  await tick(); await tick();
+  assert.equal(calls.some(c => c.command === 'start_build'), false);
+  assert.equal(doc.getElementById('sdkPrompt').hidden, true);
+});
+
 test('Closing the Build panel at the download prompt drops that request', async () => {
   const report = { ready: true, tools: [TOOL('git', true)], sdk: SDK(false) };
   const { doc, click, calls } = tauriPage({ builds: [], responses: { check_build_tools: () => report, start_build: async () => [] } });
@@ -345,7 +376,7 @@ test('A stale SDK is shown as needing a rebuild and asks before it is rebuilt', 
   const report = { ready: true, tools: [TOOL('git', true)], sdk: { ...SDK(false), stale: true } };
   const { doc, click, calls } = tauriPage({ builds: [], responses: { check_build_tools: () => report, start_build: async () => [] } });
   await tick();
-  assert.match(doc.getElementById('toolList').textContent, /another SDK revision/);
+  assert.match(doc.getElementById('toolList').textContent, /SDK revision or patches changed/);
   click(doc.getElementById('startBuild'));
   await tick(); await tick();
   assert.match(doc.getElementById('sdkPromptText').textContent, /rebuild of the ReXGlue SDK/);
@@ -429,7 +460,7 @@ test('Shadow requests the converter for paired builds and selects the new render
   assert.ok(doc.getElementById('optShadow').disabled);
   toggle('optExtras', true);
   toggle('optShadow', true);
-  toggle('optBoth', true);
+  assert.equal(doc.getElementById('optBoth').checked, true);
   assert.match(doc.getElementById('toolList').textContent, /XenosRecomp/);
   click(doc.getElementById('startBuild'));
   await tick();
@@ -442,4 +473,20 @@ test('Shadow requests the converter for paired builds and selects the new render
   assert.equal(request.downloadSdk, true);
   assert.deepEqual(Array.from(request.variants), ['base', 'update']);
   assert.equal(row('Renderer').value, 'Shadow');
+});
+
+test('Missing ld.lld blocks the combined build but allows Update alone', async () => {
+  const { doc, calls, click } = tauriPage({ builds: [], settings: { updateInstalled: true },
+    responses: { check_build_tools: () => ({ ...TOOLS_OK, lld: false }), start_build: async () => [] } });
+  await tick();
+  assert.match(doc.getElementById('toolList').textContent, /ld\.lld/);
+  click(doc.getElementById('startBuild'));
+  await tick();
+  assert.match(doc.getElementById('buildStep').textContent, /Update alone/);
+  assert.ok(!calls.some(c => c.command === 'start_build'));
+  tick1(doc, doc.getElementById('optBoth'), false);
+  assert.doesNotMatch(doc.getElementById('toolList').textContent, /ld\.lld/);
+  click(doc.getElementById('startBuild'));
+  await tick();
+  assert.deepEqual(Array.from(calls.find(c => c.command === 'start_build').args.request.variants), ['update']);
 });

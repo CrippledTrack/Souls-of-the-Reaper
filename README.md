@@ -2,7 +2,7 @@
 
 Xbox 360 → PC port of Diablo III built on the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) — an AOT recompiler that translates the Xbox 360 PPC binary to native x64 C++, with a Xenia-based kernel HLE.
 
-**Windows status:** Playable and stable (RelWithDebInfo / -O2) with the Direct3D 12 renderer: ROV (faithful, 60fps) or RTV (fast, up to 240fps with lighting and artifacts fixed). The Vulkan renderer is built into the same executable and is selected at launch (see [Vulkan renderer](#vulkan-renderer)). **Linux:** runs on Vulkan; see the Linux build notes below.
+**Windows status for the legacy release** Playable and stable (RelWithDebInfo / -O2) with the Direct3D 12 renderer: ROV (faithful, 60fps) or RTV (fast, up to 240fps with lighting and artifacts fixed). The Vulkan renderer is built into the same executable and is selected at launch (see [Vulkan renderer](#vulkan-renderer)). **Linux:** runs on Vulkan; see the Linux build notes below.
 
 ---
 
@@ -17,14 +17,14 @@ Download the latest release from the [Releases](../../releases) page, extract th
 Detailed guides live in [`docs/`](docs/README.md): [building the game](docs/building-the-game.md) and [building the launcher](docs/building-the-launcher.md).
 
 Upstream RexGlue 0.16.0 is a [Git submodule](third_party/rexglue-sdk).
-The first Linux build initializes it and its dependencies automatically when
+The first 0.16 build initializes it and its dependencies automatically when
 the SDK needs building. The build applies [project patches](patches/rexglue-016)
 to a separate copy, including the controller keyboard for character names.
 
 Shadow initializes the optional [XenosRecomp submodule](third_party/XenosRecomp)
 on demand. The default 0.16 Basic, Normal and Extras builds skip it.
 
-Linux game builds, the Tauri launcher and the Linux run script default to
+`scripts/build_client.py`, the Tauri launcher and the Linux run script default to
 [RexGlue 0.16.0](docs/building-the-game.md#linux-builds-with-rexglue-0160).
 Build from your disc image, optionally adding `--title-update /path/to/title-update`.
 If the game is already staged in `game/`, omit `--iso`.
@@ -34,13 +34,16 @@ python3 scripts/build_client.py --iso /path/to/disc.iso
 python3 scripts/run_linux.py
 ```
 
-Build scripts automatically install playable files under `game/bin/`. The Linux
-launcher and run script prefer those copies. Keep the whole `game/` folder
+Build scripts automatically install playable files under `game/bin/`. The Tauri
+launcher and Linux run script prefer those copies. Keep the whole `game/` folder
 together when moving it. See [game installations](docs/building-the-game.md#game-installations)
 for filenames and variant selection.
 
-Windows and standalone macOS builds still use the patched SDK. On Linux,
-pass `--legacy-sdk` to both build and launch commands to use that runtime.
+The launcher includes Base by default when building Update. Uncheck **Include
+Base in the same executable** for Update alone. Combined builds and Shadow on
+Windows and macOS are [experimental](docs/building-the-game.md#testing-rexglue-016-on-windows-and-macos).
+The older `build_windows.py` and `build_macos.py` wrappers still use the patched SDK.
+To use the older runtime with `build_client.py` or `run_linux.py`, pass `--legacy-sdk`.
 
 The matching USA update can also be built separately; see the
 [title update setup](port/title_updates/update/README.md).

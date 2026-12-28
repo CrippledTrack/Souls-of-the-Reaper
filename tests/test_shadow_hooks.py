@@ -8,6 +8,17 @@ from shadow_hooks import redirect
 
 
 class ShadowHookTests(unittest.TestCase):
+    def test_native_coff_and_mach_o_hooks_keep_originals(self):
+        for link, expected in [
+            ("_shared_base_sub_11111111 _update_sub_22222222",
+             "___imp__shared_base_sub_11111111 ___imp__update_sub_22222222"),
+            ("/alternatename:update_sub_22222222=shared_base_sub_11111111",
+             "/alternatename:__imp__update_sub_22222222=__imp__shared_base_sub_11111111"),
+        ]:
+            script, code = redirect(link + "\n", {"update_sub_22222222"}, True)
+            self.assertEqual(script, expected + "\n")
+            self.assertIn("? __imp__shared_base_sub_11111111 : update_sub_22222222", code)
+
     def test_native_direct_calls_select_the_attached_image(self):
         aliases = ("base_sub_11111111 = shared_base_sub_11111111;\n"
                    "update_sub_22222222 = shared_base_sub_11111111;\n")

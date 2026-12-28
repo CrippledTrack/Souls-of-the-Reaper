@@ -18,7 +18,7 @@ pub fn sdk_status_from_script(python: &Path, repo: &Path) -> Option<(Sdk, Option
     }
     let mut command = Command::new(python);
     command.arg(script);
-    if cfg!(target_os = "linux") && repo.join("port/basic/shadow.cmake").is_file() {
+    if repo.join("port/basic/shadow.cmake").is_file() {
         command.arg("--shadow");
     }
     command
@@ -77,10 +77,14 @@ pub fn sdk_status(platform: Platform, repo: &Path) -> Sdk {
     let valid = lock.is_object() && hashes.is_some();
     if valid {
         lock["patches"] = hashes.unwrap_or_default();
+        if platform.build_prefix() == "macos-arm64" {
+            lock["architecture"] = serde_json::json!("apple-m1");
+        }
     }
     let text = |key: &str| lock[key].as_str().unwrap_or_default().to_string();
     let prefix = repo.join("tools/rex016-install");
-    let present = platform == Platform::Linux && prefix.join("bin/rexglue").is_file();
+    let program = if platform == Platform::Windows { "bin/rexglue.exe" } else { "bin/rexglue" };
+    let present = prefix.join(program).is_file();
     let stamp = fs::read(prefix.join(".sotr-sdk.json"))
         .ok()
         .and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok());

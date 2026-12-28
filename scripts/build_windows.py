@@ -49,16 +49,18 @@ def prepare_path():
                          "and CMake workload, and LLVM clang 22+.")
 
 
-def restore_symlinks(sdk):
+def restore_symlinks(sdk, checkout=None):
     """Git checks symlinks out as text stubs on Windows; replace them with copies of their targets."""
-    out = subprocess.check_output(["git", "-C", str(sdk / "thirdparty/libmspack"), "ls-files", "-s"], text=True)
+    out = subprocess.check_output(["git", "-C", str((checkout or sdk) / "thirdparty/libmspack"), "ls-files", "-s"], text=True)
     for line in out.splitlines():
         mode, _, _, name = line.split(maxsplit=3)
         if mode != "120000":
             continue
         link = sdk / "thirdparty/libmspack" / name
+        if link.is_symlink() or link.stat().st_size >= 260:
+            continue
         target = link.parent / link.read_text().strip()
-        if target.is_file() and link.stat().st_size < 260:
+        if target.is_file():
             shutil.copyfile(target, link)
 
 

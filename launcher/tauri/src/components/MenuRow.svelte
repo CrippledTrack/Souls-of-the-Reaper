@@ -17,10 +17,11 @@
 </script>
 
 <div class={['opt-row', { active, nav, back }]} role="button" tabindex="0" data-key={rowKey} data-xuid={xuid}
+  aria-label={value ? label + ', ' + value : label} aria-describedby={tip ? 'tip-' + rowKey : undefined}
   onfocus={focus} onclick={activate} onkeydown={keydown}>
   <span class="frame-band"></span>
   <span class="opt-label">{label}</span>
-  {#if tip}<span class="tip">{tip}</span>{/if}
+  {#if tip}<span class="tip" role="tooltip" id="tip-{rowKey}">{tip}</span>{/if}
   {#if cycle}
     <div class="cycler">
       <button class="arw" data-a="l" tabindex="-1" aria-label="previous"

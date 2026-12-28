@@ -3,8 +3,9 @@
 ## Tauri release launcher
 
 The [Tauri app](../launcher/tauri/README.md) targets ReXGlue 0.16.0.
-Linux supports game compilation and launch. Windows and macOS game builds
-through the launcher are pending. The Iced prototype is deferred.
+The launcher can build and run the game on Linux. The [Windows and macOS
+paths](building-the-game.md#testing-rexglue-016-on-windows-and-macos) are
+experimental and need native testing. The Iced prototype is deferred.
 
 ### Requirements
 
@@ -43,8 +44,8 @@ right-click > Open).
 
 ### Where to run it
 
-- **Linux checkout** — run the launcher inside the checkout. The Build panel uses [build_client.py](../scripts/build_client.py) with the default RexGlue 0.16.0 SDK. Install Python, Git, CMake 3.25+, Ninja and Clang as described in [Building the game](building-the-game.md).
-- **Standalone Linux** — see [Without a checkout](../launcher/tauri/README.md#without-a-checkout) for source selection. Set `SOTR_REPO` when building if `origin` is not the canonical repository.
+- **Source checkout** — run the launcher inside the checkout. The Build panel uses [build_client.py](../scripts/build_client.py) with the default RexGlue 0.16.0 SDK. Install Python, Git, CMake 3.25+, Ninja and Clang as described in [Building the game](building-the-game.md).
+- **Standalone launcher** — see [Without a checkout](../launcher/tauri/README.md#without-a-checkout) for source selection. Set `SOTR_REPO` when building if `origin` is not the canonical repository.
 - **Packaged game** — keep the generated `rexglue-0.16.0` file and runtime libraries beside the game executable and launcher.
 
 How the page and host are laid out, and how launcher text is translated, is
@@ -60,7 +61,7 @@ cargo test --manifest-path src-tauri/Cargo.toml   # discovery, validation, argum
 
 ## Releasing a new stable version
 
-A standalone Linux launcher defaults to a compatible stable release, or its own
+A standalone launcher defaults to a compatible stable release, or its own
 commit when Development is chosen (see
 [Without a checkout](../launcher/tauri/README.md#without-a-checkout)). Which
 release is stable is embedded when the launcher is built:

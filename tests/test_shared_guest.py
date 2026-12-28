@@ -214,6 +214,12 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
             shard.write_text(text + f"\nDEFINE_REX_FUNC({variant}_D3_test) {{\n}}\n")
         with patch.object(shared_guest.sys, "platform", "linux"):
             shared_guest.split(self.root, self.out, native=True)
+        with patch.object(shared_guest.sys, "platform", "win32"):
+            shared_guest.split(self.root, self.out, native=True)
+        self.assertEqual((self.out / "aliases.rsp").read_text().splitlines(), [
+            "/alternatename:base_sub_823B0000=shared_base_sub_823B0000",
+            "/alternatename:update_sub_823B1000=shared_base_sub_823B0000",
+        ])
         with patch.object(shared_guest.sys, "platform", "darwin"):
             shared_guest.split(self.root, self.out, native=True)
         self.assertEqual((self.out / "aliases.list").read_text().splitlines(), [
