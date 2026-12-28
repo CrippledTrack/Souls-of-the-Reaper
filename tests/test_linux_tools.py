@@ -754,6 +754,13 @@ class ShaderConverterTests(BuildClientTests):
         self.assertEqual(converter.state(source), "stale")
         (source / "build" / converter.STAMP).write_text(build_client.json.dumps(converter._wanted()))
         self.assertEqual(converter.state(source), "current")
+        with mock.patch.object(converter, "PATCH_DIR", self.root):
+            self.assertEqual(converter.state(source), "stale")
+            (self.root / "01.patch").write_text("first")
+            (source / "build" / converter.STAMP).write_text(build_client.json.dumps(converter._wanted()))
+            self.assertEqual(converter.state(source), "current")
+            (self.root / "01.patch").write_text("second")
+            self.assertEqual(converter.state(source), "stale")
         game = self.root / "game-build"
         self.assertFalse(converter.staged(game, source))
         converter.stage(game, source)

@@ -52,8 +52,8 @@ MACOS_ARCH = "x86_64" if platform.machine() == "x86_64" else "arm64"
 GIB = 1024 ** 3
 # Rough upper bounds measured on Linux RelWithDebInfo builds.
 SDK_BYTES, VARIANT_BYTES, CODEGEN_BYTES = 3 * GIB, 1 * GIB, GIB // 2
-# XenosRecomp with its submodules (prebuilt DXC) and build: about 480 MB.
-CONVERTER_BYTES = GIB // 2
+# Allow room for the checkout, isolated source copy (including DXC) and build.
+CONVERTER_BYTES = GIB
 
 
 class BuildError(Exception):
@@ -272,7 +272,7 @@ def check_free_space(args, need_base, need_separate_update, need_sdk, compile_ne
     if need_sdk:
         writes.append((args.sdk_source, SDK_BYTES))
     if need_converter:
-        writes.append((shader_converter.SOURCE, CONVERTER_BYTES))
+        writes.append((shader_converter.WORKSPACE, CONVERTER_BYTES))
     if compile_needed:
         writes.append((ROOT / "port", VARIANT_BYTES * len(args.variants) + CODEGEN_BYTES * 2))
     needed = {}  # device -> [folder, bytes]
@@ -506,8 +506,8 @@ def plan(args):
     # The Shadow renderer's shader converter, a pinned component built once like the SDK.
     # Basic builds have no Shadow renderer, so they do not need it.
     need_converter = (compile_needed and (getattr(args, "shadow", False) or args.legacy_sdk)
-                      and converter_state() != "current"
-                      and any(v not in getattr(args, "basic_variants", ()) for v in args.variants))
+                      and any(v not in getattr(args, "basic_variants", ()) for v in args.variants)
+                      and converter_state() != "current")
     profile = profile_of(args)
 
     if need_base and not args.iso:

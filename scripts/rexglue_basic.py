@@ -1,14 +1,10 @@
 """RexGlue 0.16.0 builds with project patches isolated from the upstream checkout."""
-import filecmp
 import hashlib
 import json
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
+import isolated_patches
 import sdk_patches
 import shader_converter
 from title_updates import DISC_SHA256, USA_UPDATE_SHA256, update_layout
@@ -26,47 +22,19 @@ PATCH_DIR = ROOT / "patches/rexglue-016"
 
 
 def lock():
-    # The JSON also supports source archives and the launcher's offline fallback.
-    pinned = json.loads((PROJECT / "rexglue.lock.json").read_text())
-    if (ROOT / ".git").exists():
-        entry = subprocess.check_output(
-            ["git", "-C", ROOT, "ls-files", "--stage", "--", SUBMODULE], text=True
-        ).split()
-        if len(entry) != 4 or entry[0] != "160000" or entry[2] != "0":
-            raise ValueError(f"Missing or conflicted Git submodule entry for {SUBMODULE}")
-        pinned["commit"] = entry[1]
-    return pinned
+    return isolated_patches.lock(ROOT, SUBMODULE, PROJECT / "rexglue.lock.json")
 
 
 def prepare_sdk(source, pinned, run):
-    # Never reset or clean a developer's checkout, including nested dependencies.
-    if (source / ".git").exists():
-        if subprocess.check_output(["git", "-C", source, "status", "--porcelain",
-                                    "--ignore-submodules=none"]):
-            raise ValueError(f"Local changes in {source}. Save them before building the SDK "
-                             "or supply an installed SDK with --sdk-prefix.")
-    if source == SOURCE and (ROOT / ".git").exists():
-        # Fully initialized clones can build offline with read-only Git metadata.
-        if (source / ".git").exists():
-            revisions = subprocess.check_output(
-                ["git", "-C", ROOT, "submodule", "status", "--recursive", "--", SUBMODULE],
-                text=True).splitlines()
-            if (revisions and revisions[0].startswith(" " + pinned["commit"] + " ")
-                    and all(line.startswith(" ") for line in revisions)):
-                return
-        run("git", "-C", ROOT, "submodule", "update", "--init", "--checkout", "--", SUBMODULE)
-        if subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"],
-                                   text=True).strip() != pinned["commit"]:
-            raise ValueError(f"{source} does not match the pinned SDK revision")
-        update = ["git", "-C", source, "submodule", "update", "--init", "--recursive",
-                  "--checkout", "--jobs", sdk_patches.SUBMODULE_JOBS]
-        try:
-            run(*update, "--depth", 1)
-        except subprocess.CalledProcessError:
-            run(*update)
-    else:
-        # Explicit --sdk-source or a source archive without a parent Git index.
-        sdk_patches.checkout_pinned(source, pinned["repository"], pinned["commit"], run, tags=True)
+    isolated_patches.prepare(ROOT, SUBMODULE, source, pinned, run, tags=True)
+
+
+def build_identity():
+    return isolated_patches.identity(lock(), PATCH_DIR)
+
+
+def stage_sdk(source, workspace, patches):
+    return isolated_patches.stage(source, workspace, PATCH_DIR, patches)
 
 
 def build_dir(update):
@@ -91,12 +59,6 @@ def host_dir(update, plain):
     return build if plain else build / "normal"
 
 
-def build_identity():
-    patches = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-               for path in sorted(PATCH_DIR.glob("*.patch"))}
-    return {**lock(), "patches": patches}
-
-
 def install_current(prefix):
     if prefix != PREFIX.resolve():
         return True  # Explicit external installs are managed by the caller.
@@ -105,41 +67,6 @@ def install_current(prefix):
     except (OSError, ValueError):
         return False
     return stamp == build_identity()
-
-
-def stage_sdk(source, workspace, patches):
-    """Apply the ordered series to tracked files only, including nested dependencies."""
-    workspace.mkdir(parents=True, exist_ok=True)
-    staged = workspace / "source"
-    files = subprocess.check_output(["git", "-C", source, "ls-files", "--recurse-submodules", "-z"])
-    with tempfile.TemporaryDirectory(dir=workspace) as tmp:
-        tree = Path(tmp) / "new"
-        for name in os.fsdecode(files).split("\0"):
-            if name:
-                dest = tree / name
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(source / name, dest, follow_symlinks=False)
-        for name, digest in patches.items():
-            data = (PATCH_DIR / name).read_bytes()
-            if hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError(f"Patch changed during SDK build: {name}")
-            # Never discover the parent repository and silently skip paths outside the cwd.
-            result = subprocess.run(["git", "apply", "--no-index", "-"], input=data, cwd=tree,
-                                    env={**os.environ, "GIT_CEILING_DIRECTORIES": tmp},
-                                    stderr=subprocess.PIPE)
-            if result.returncode:
-                raise ValueError(f"Cannot apply {name}: {os.fsdecode(result.stderr)}")
-        if staged.exists():
-            # Preserve Ninja's incremental build for files unaffected by patch edits.
-            for path in tree.rglob("*"):
-                old = staged / path.relative_to(tree)
-                if (not path.is_symlink() and path.is_file() and not old.is_symlink()
-                        and old.is_file() and filecmp.cmp(path, old, shallow=False)):
-                    stat = old.stat()
-                    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-            staged.rename(Path(tmp) / "old")
-        tree.rename(staged)
-    return staged
 
 
 def build_sdk(args, cmake, run):

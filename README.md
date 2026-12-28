@@ -21,6 +21,9 @@ The first Linux build initializes it and its dependencies automatically when
 the SDK needs building. The build applies [project patches](patches/rexglue-016)
 to a separate copy, including the controller keyboard for character names.
 
+Shadow initializes the optional [XenosRecomp submodule](third_party/XenosRecomp)
+on demand. The default 0.16 Basic, Normal and Extras builds skip it.
+
 Linux game builds, the Tauri launcher and the Linux run script default to
 [RexGlue 0.16.0](docs/building-the-game.md#linux-builds-with-rexglue-0160).
 Build from your disc image, optionally adding `--title-update /path/to/title-update`.

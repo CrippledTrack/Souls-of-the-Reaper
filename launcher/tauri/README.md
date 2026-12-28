@@ -40,7 +40,7 @@ for command-line examples.
 Keep **Optional PC features** checked and select **Shadow renderer (experimental)**.
 Use **Title Update** and **Include Base in the same executable** for a shared
 native build. The launcher checks XenosRecomp and asks before downloading or
-rebuilding it. The first launch converts the game's shaders and can briefly
+rebuilding it. Only Shadow builds initialize the converter submodule. The first launch converts the game's shaders and can briefly
 display a dark window. See the [Vulkan requirements](../../docs/building-the-game.md#experimental-shadow-renderer-on-linux).
 
 Choose **Renderer** on the main screen to switch between Vulkan and Shadow.

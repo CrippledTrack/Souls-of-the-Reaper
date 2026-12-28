@@ -86,47 +86,47 @@ else()
     add_executable(diablo3 ${DIABLO3_SOURCES})
 endif()
 
-# The Shadow renderer's shader converter: stage the XenosRecomp build (tools/XenosRecomp,
+# The Shadow renderer's shader converter: stage the XenosRecomp build (port/out/xenosrecomp-patched,
 # git-ignored; scripts/shader_converter.py builds it before the game) next to the executable,
 # so the renderer can convert the game's shaders on first run (src/experiments/shadow_shaders.cpp).
 # Skipped when it has not been built; scripts/build_client.py also stages it after each build.
 # Basic builds have no Shadow renderer, so nothing is staged for them.
-set(SOULS_XENOSRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tools/XenosRecomp" CACHE PATH
-    "XenosRecomp fork (source tree with build/) staged for the Shadow renderer")
+set(SOULS_XENOSRECOMP_WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}/out/xenosrecomp-patched" CACHE PATH
+    "XenosRecomp workspace (source/ and build/) staged for the Shadow renderer")
 if(SOULS_BASIC)
-elseif(WIN32 AND EXISTS "${SOULS_XENOSRECOMP_DIR}/build/XenosRecomp/XenosRecomp.exe")
-    set(_xr_build "${SOULS_XENOSRECOMP_DIR}/build/XenosRecomp")
+elseif(WIN32 AND EXISTS "${SOULS_XENOSRECOMP_WORKSPACE}/build/XenosRecomp/XenosRecomp.exe")
+    set(_xr_build "${SOULS_XENOSRECOMP_WORKSPACE}/build/XenosRecomp")
     add_custom_command(TARGET diablo3 POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:diablo3>/xenosrecomp"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${_xr_build}/XenosRecomp.exe" "${_xr_build}/dxcompiler.dll" "${_xr_build}/dxil.dll"
-            "${SOULS_XENOSRECOMP_DIR}/XenosRecomp/shader_common.h"
+            "${SOULS_XENOSRECOMP_WORKSPACE}/source/XenosRecomp/shader_common.h"
             "$<TARGET_FILE_DIR:diablo3>/xenosrecomp"
         COMMENT "Staging XenosRecomp for the Shadow renderer")
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${SOULS_XENOSRECOMP_DIR}/build/XenosRecomp/XenosRecomp")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${SOULS_XENOSRECOMP_WORKSPACE}/build/XenosRecomp/XenosRecomp")
     # The converter's run path is $ORIGIN, so its DXC libraries sit beside it.
-    set(_xr_dxc "${SOULS_XENOSRECOMP_DIR}/thirdparty/dxc-bin/lib/x64")
+    set(_xr_dxc "${SOULS_XENOSRECOMP_WORKSPACE}/source/thirdparty/dxc-bin/lib/x64")
     add_custom_command(TARGET diablo3 POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:diablo3>/xenosrecomp"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${SOULS_XENOSRECOMP_DIR}/build/XenosRecomp/XenosRecomp"
+            "${SOULS_XENOSRECOMP_WORKSPACE}/build/XenosRecomp/XenosRecomp"
             "${_xr_dxc}/libdxcompiler.so" "${_xr_dxc}/libdxil.so"
-            "${SOULS_XENOSRECOMP_DIR}/XenosRecomp/shader_common.h"
+            "${SOULS_XENOSRECOMP_WORKSPACE}/source/XenosRecomp/shader_common.h"
             "$<TARGET_FILE_DIR:diablo3>/xenosrecomp"
         COMMENT "Staging XenosRecomp for the Shadow renderer")
-elseif(APPLE AND EXISTS "${SOULS_XENOSRECOMP_DIR}/build/XenosRecomp/XenosRecomp")
+elseif(APPLE AND EXISTS "${SOULS_XENOSRECOMP_WORKSPACE}/build/XenosRecomp/XenosRecomp")
     # The converter's run path is @loader_path, so its DXC library sits beside it.
     if(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
-        set(_xr_dxc "${SOULS_XENOSRECOMP_DIR}/thirdparty/dxc-bin/lib/x64")
+        set(_xr_dxc "${SOULS_XENOSRECOMP_WORKSPACE}/source/thirdparty/dxc-bin/lib/x64")
     else()
-        set(_xr_dxc "${SOULS_XENOSRECOMP_DIR}/thirdparty/dxc-bin/lib/arm64")
+        set(_xr_dxc "${SOULS_XENOSRECOMP_WORKSPACE}/source/thirdparty/dxc-bin/lib/arm64")
     endif()
     add_custom_command(TARGET diablo3 POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:diablo3>/xenosrecomp"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${SOULS_XENOSRECOMP_DIR}/build/XenosRecomp/XenosRecomp"
+            "${SOULS_XENOSRECOMP_WORKSPACE}/build/XenosRecomp/XenosRecomp"
             "${_xr_dxc}/libdxcompiler.dylib"
-            "${SOULS_XENOSRECOMP_DIR}/XenosRecomp/shader_common.h"
+            "${SOULS_XENOSRECOMP_WORKSPACE}/source/XenosRecomp/shader_common.h"
             "$<TARGET_FILE_DIR:diablo3>/xenosrecomp"
         COMMENT "Staging XenosRecomp for the Shadow renderer")
 endif()

@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_client
 import rexglue_basic as basic
 import run_linux
+import isolated_patches
+import shader_converter
 
 
 class RexGlueBasicTests(unittest.TestCase):
@@ -31,6 +33,15 @@ class RexGlueBasicTests(unittest.TestCase):
             ["git", "config", "-f", basic.ROOT / ".gitmodules", "--get",
              f"submodule.{basic.SUBMODULE}.url"], text=True).strip()
         self.assertEqual(url, fallback["repository"])
+
+    def test_optional_converter_pin_matches_archive_and_skips_recursive_updates(self):
+        pinned = json.loads(shader_converter.LOCK.read_text())
+        self.assertEqual(shader_converter.lock(), pinned)
+        key = "submodule." + shader_converter.SUBMODULE
+        for setting, value in [(".url", pinned["repository"]), (".update", "none")]:
+            self.assertEqual(subprocess.check_output(
+                ["git", "config", "-f", basic.ROOT / ".gitmodules", "--get", key + setting],
+                text=True).strip(), value)
 
     @patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file"})
     def test_fresh_submodule_with_nested_dependency_and_local_edits(self):
@@ -51,6 +62,9 @@ class RexGlueBasicTests(unittest.TestCase):
         run("git", "-C", sdk, "submodule", "add", dep, "nested")
         revision = commit(sdk)
         run("git", "-C", parent, "submodule", "add", sdk, basic.SUBMODULE)
+        optional = shader_converter.SUBMODULE
+        run("git", "-C", parent, "submodule", "add", sdk, optional)
+        run("git", "-C", parent, "config", "-f", ".gitmodules", f"submodule.{optional}.update", "none")
         (parent / "rexglue.lock.json").write_text(json.dumps({"commit": "archive-only"}))
         commit(parent)
         run("git", "clone", parent, root)
@@ -61,6 +75,14 @@ class RexGlueBasicTests(unittest.TestCase):
             self.assertFalse((source / ".git").exists())
             basic.prepare_sdk(source, pinned, run)
             basic.prepare_sdk(source, pinned, lambda *args: self.fail(f"Unexpected update: {args}"))
+            converter = root / optional
+            run("git", "-C", root, "submodule", "update", "--init", "--recursive")
+            self.assertFalse((converter / ".git").exists())
+            pin = isolated_patches.lock(root, optional, root / "rexglue.lock.json")
+            self.assertEqual(pin["commit"], revision)
+            isolated_patches.prepare(root, optional, converter, pin, run)
+            self.assertEqual((converter / "nested/data").read_text(), "original\n")
+            self.assertEqual(run("git", "-C", converter, "status", "--porcelain"), "")
             data = source / "nested/data"
             self.assertEqual(data.read_text(), "original\n")
             with patch.object(basic, "PATCH_DIR", root):

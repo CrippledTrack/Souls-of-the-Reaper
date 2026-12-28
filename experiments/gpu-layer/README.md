@@ -63,39 +63,32 @@ patch set changes); and the XenosRecomp fork, which the build makes for you (bel
 
 ## Building the shader converter
 
-The XenosRecomp fork is not stored in this repository, only its changes
-(`xenosrecomp-diablo3.patch`). Without it the game still captures shaders but cannot convert
-them, and the Shadow renderer draws nothing.
+Shadow uses the [XenosRecomp submodule](../../third_party/XenosRecomp).
+A regular clone and the default RexGlue 0.16 Normal and Basic builds skip
+the converter. The first `python3 scripts/build_client.py --shadow` initializes
+the pinned revision and its nested dependencies, including prebuilt DXC.
+Legacy builds with the renderer compiled in also request it.
 
-**The build does this for you.** `python scripts/build_client.py ...` (what the launcher
-runs) treats the converter like the ReXGlue SDK: a pinned component built once, after the
-SDK and before the game ("Build shader converter (one-time)"). It fetches the commit pinned
-in `xenosrecomp.lock.json` with its submodules (about 0.5 GB, including prebuilt DXC),
-applies the patch and builds it, and is refused by `--no-sdk-download` until the download is
-approved. A failure fails the build. It is rebuilt when the pin or the patch changes, and
-every game build gets it copied into `<build>/xenosrecomp/`. `build_linux.py`,
-`build_windows.py` and `build_macos.py` on their own do not build it; they stage it when
-`tools/XenosRecomp/build` exists. On macOS `build_client.py` (and so the launcher) builds it too.
+[The shared patch helper](../../scripts/isolated_patches.py) copies the tracked
+files to `port/out/xenosrecomp-patched/source` and applies
+[the converter patches](../../patches/xenosrecomp) in filename order.
+CMake builds in the sibling `build/` directory. No patches are applied to the
+submodule. Keep `xenosrecomp.lock.json` in sync with the gitlink for source archives.
+The build stamp tracks the revision, patch hashes and converter CMake options.
 
-To do it by hand instead (note that an automatic build resets `tools/XenosRecomp` to the
-pinned commit plus the patch, discarding local edits there): from
-the repository root, on Windows in a Visual Studio developer shell with LLVM's clang-cl on
-`PATH` (on Linux use `clang` and `clang++` for the two compiler options instead):
+To build the converter alone, run the following from the repository root.
+On Windows use a Visual Studio developer shell with LLVM's clang-cl available.
 
-```
-git clone --recursive https://github.com/hedge-dev/XenosRecomp tools/XenosRecomp
-cd tools/XenosRecomp
-git checkout 990d03b
-git submodule update --init --recursive
-git apply ../../experiments/gpu-layer/xenosrecomp-diablo3.patch
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
-cmake --build build --target XenosRecomp
+```sh
+python3 scripts/build_client.py --task converter
+python3 scripts/build_client.py --shadow --print-sdk-status
 ```
 
-Then rebuild the executable (`python scripts/build_windows.py --skip-codegen` for the base
-disc, with `--title-update usa` for the title update; `scripts/build_linux.py` on Linux).
-The build copies `XenosRecomp.exe` (`XenosRecomp` on Linux), its DXC libraries and
-`shader_common.h` into `<build>/xenosrecomp/` when `tools/XenosRecomp/build` exists.
+The status command never initializes the checkout. Use `--no-sdk-download`
+on a game build to require an up-to-date converter and SDK. The Shadow build
+stages the executable, DXC libraries and `shader_common.h` under
+`game/bin/linux-x64/xenosrecomp/`. The platform-specific build scripts can
+reuse an existing converter. The old `tools/XenosRecomp` checkout is unused.
 
 ## Status
 

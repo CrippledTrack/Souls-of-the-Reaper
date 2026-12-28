@@ -296,9 +296,10 @@ The player no longer prepares shaders by hand. With either renderer option on:
    `shader_common.h`. A different converter discards the converted shaders, so fork fixes
    such as the light loop reach existing caches.
 
-The build stages the fork next to the game (`<build>/xenosrecomp/`: `XenosRecomp.exe`,
-`dxcompiler.dll`, `dxil.dll`, `shader_common.h`) when `tools/XenosRecomp/build` exists
-(`SOULS_XENOSRECOMP_DIR`). Without it, shaders are only captured.
+The [converter build](README.md#building-the-shader-converter) stages XenosRecomp,
+the DXC libraries and `shader_common.h` in `xenosrecomp/` beside the game executable.
+Legacy CMake builds use `SOULS_XENOSRECOMP_WORKSPACE` to locate
+`port/out/xenosrecomp-patched/`. Without the converter, shaders are only captured.
 
 On the first run, all 1,437 shaders converted with no failures during startup; later runs
 find them all converted. `--shadow_shader_dir=<dir>` still selects a hand-made folder.

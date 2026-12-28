@@ -167,6 +167,15 @@ Both hosts reuse the generated guest objects. Basic has separate user data.
 
 #### Experimental Shadow renderer on Linux
 
+The first Shadow build initializes the optional [XenosRecomp submodule](../third_party/XenosRecomp)
+and its nested dependencies. Basic, Normal and Extras on RexGlue 0.16 skip
+this download. Git skips the converter during a general recursive update.
+To prefetch only the converter and its dependencies, run
+`git submodule update --init --checkout --recursive -- third_party/XenosRecomp`.
+RexGlue and XenosRecomp share [isolated patch handling](../scripts/isolated_patches.py)
+and have separate build directories and stamps. See the
+[converter guide](../experiments/gpu-layer/README.md#building-the-shader-converter).
+
 In the [Tauri launcher](../launcher/tauri/README.md#shadow-renderer-on-linux),
 enable **Optional PC features** and **Shadow renderer (experimental)** in
 the Build panel, then select **Shadow** under **Renderer**. Shadow requires
