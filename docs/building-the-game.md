@@ -260,6 +260,44 @@ Shadow is available for Normal and Extras. The
 [renderer notes](../experiments/gpu-layer/RENDERING.md) also describe the
 legacy implementation and its older option names.
 
+#### System Link with RexGlue 0.16.0
+
+Use the same game revision on both computers. Linux ARM64 and x86-64 have
+been tested together with Update and Extras. The SDK build applies
+[`system-link.patch`](../patches/rexglue-016/system-link.patch) automatically.
+External SDK installations need the patch too.
+
+1. Start the game on a trusted LAN. Leave the primary computer's profile
+   unchanged. For a separate player on the second computer, launch with
+   `SOTR_SYSTEMLINK_INSTANCE=2 ./launcher/tauri/src-tauri/target/release/sotr-launcher`.
+   The number (1–65535) selects a separate user and save directory. Keep the
+   same number to see that user's heroes. Unset it to return to the original
+   profile.
+2. On both computers, open Network Settings from the main menu (Back on the
+   controller or Z on the keyboard) and select **System Link**.
+3. Leave the host at the main menu. On the other computer, select **Find
+   Game** and join the host. Once both heroes appear, start the game on
+   the host.
+
+Discovery uses IPv4 broadcast by default. If replies are filtered, set
+`SOTR_SYSTEMLINK_PEER` to the **other** computer's IPv4 address on each
+machine before starting the launcher. This replaces broadcast discovery
+with direct discovery on the same subnet. On a computer with multiple
+interfaces, `SOTR_SYSTEMLINK_ADDRESS` selects its **own** LAN address.
+If a firewall blocks discovery or gameplay, allow inbound UDP 11000
+(guest port 1000) and UDP 1200 from the trusted LAN only. Traffic is
+unencrypted. Keep the firewall enabled and avoid forwarding these ports.
+
+To test discovery and replies without sending packets on the physical LAN,
+run these commands after building the project SDK on Linux. The test
+requires iproute2 and permission to create user and network namespaces.
+
+```sh
+cmake -S port/out/sdk-016-patched/source -B port/out/sdk-016-patched/build -DREXGLUE_BUILD_TESTS=ON
+cmake --build port/out/sdk-016-patched/build --target unit_tests
+sh tests/system_link_lan.sh
+```
+
 #### Linux audio with RexGlue 0.16.0
 
 Basic, Normal and Extras request 256 sample frames from SDL per callback

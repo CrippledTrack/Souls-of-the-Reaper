@@ -1,0 +1,1056 @@
+--- a/src/kernel/xam/xam_forwards.cpp
++++ b/src/kernel/xam/xam_forwards.cpp
+@@ -38,6 +38,14 @@
+ REX_XAM_FORWARD(__imp__NetDll_WSAStartup)
+ REX_XAM_FORWARD(__imp__NetDll_WSAWaitForMultipleEvents)
+ REX_XAM_FORWARD(__imp__NetDll_XNetCleanup)
++REX_XAM_FORWARD(__imp__NetDll_XNetConnect)
++REX_XAM_FORWARD(__imp__NetDll_XNetCreateKey)
++REX_XAM_FORWARD(__imp__NetDll_XNetGetConnectStatus)
++REX_XAM_FORWARD(__imp__NetDll_XNetGetSystemLinkPort)
++REX_XAM_FORWARD(__imp__NetDll_XNetRegisterKey)
++REX_XAM_FORWARD(__imp__NetDll_XNetReplaceKey)
++REX_XAM_FORWARD(__imp__NetDll_XNetUnregisterInAddr)
++REX_XAM_FORWARD(__imp__NetDll_XNetUnregisterKey)
+ REX_XAM_FORWARD(__imp__NetDll_XNetDnsLookup)
+ REX_XAM_FORWARD(__imp__NetDll_XNetDnsRelease)
+ REX_XAM_FORWARD(__imp__NetDll_XNetGetDebugXnAddr)
+--- a/src/kernel/xam/xam_stub.cpp
++++ b/src/kernel/xam/xam_stub.cpp
+@@ -1174,25 +1174,17 @@
+ REX_EXPORT_STUB(__imp__NetDll_XHttpShutdown);
+ REX_EXPORT_STUB(__imp__NetDll_XHttpStartup);
+ REX_EXPORT_STUB(__imp__NetDll_XHttpWriteData);
+-REX_EXPORT_STUB(__imp__NetDll_XNetConnect);
+-REX_EXPORT_STUB(__imp__NetDll_XNetCreateKey);
+ REX_EXPORT_STUB(__imp__NetDll_XNetDnsReverseLookup);
+ REX_EXPORT_STUB(__imp__NetDll_XNetDnsReverseRelease);
+ REX_EXPORT_STUB(__imp__NetDll_XNetGetBroadcastVersionStatus);
+-REX_EXPORT_STUB(__imp__NetDll_XNetGetConnectStatus);
+-REX_EXPORT_STUB(__imp__NetDll_XNetGetSystemLinkPort);
+ REX_EXPORT_STUB(__imp__NetDll_XNetGetXnAddrPlatform);
+ REX_EXPORT_STUB(__imp__NetDll_XNetInAddrToServer);
+ REX_EXPORT_STUB(__imp__NetDll_XNetQosGetListenStats);
+ REX_EXPORT_STUB(__imp__NetDll_XNetQosLookup);
+-REX_EXPORT_STUB(__imp__NetDll_XNetRegisterKey);
+-REX_EXPORT_STUB(__imp__NetDll_XNetReplaceKey);
+ REX_EXPORT_STUB(__imp__NetDll_XNetServerToInAddr);
+ REX_EXPORT_STUB(__imp__NetDll_XNetSetOpt);
+ REX_EXPORT_STUB(__imp__NetDll_XNetStartupEx);
+ REX_EXPORT_STUB(__imp__NetDll_XNetTsAddrToInAddr);
+-REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterInAddr);
+-REX_EXPORT_STUB(__imp__NetDll_XNetUnregisterKey);
+ REX_EXPORT_STUB(__imp__NetDll_XmlDownloadContinue);
+ REX_EXPORT_STUB(__imp__NetDll_XmlDownloadGetParseTime);
+ REX_EXPORT_STUB(__imp__NetDll_XmlDownloadGetReceivedDataSize);
+--- a/src/xam/CMakeLists.txt
++++ b/src/xam/CMakeLists.txt
+@@ -7,6 +7,7 @@
+     app_manager.cpp
+     enumerator_object.cpp
+     socket_object.cpp
++    system_link.cpp
+     content_manager.cpp
+     content_package.cpp
+     user_profile.cpp
+--- a/src/xam/socket_object.cpp
++++ b/src/xam/socket_object.cpp
+@@ -172,6 +172,24 @@
+   return false;
+ }
+ 
++// Diablo broadcasts discovery on UDP 1000. Use the same unprivileged wire
++// port on every OS, including hosts that would allow binding 1000. The
++// stock bind-only fallback leaves sendto targeting a different port.
++constexpr u16 kTitleDiscovery = 1000;
++constexpr u16 kLanDiscovery = 11000;
++
++void ToLanPort(const SocketObject& sock, sockaddr_in& addr) {
++  if (sock.system_link && sock.type == kXSockDgram && addr.sin_port == htons(kTitleDiscovery)) {
++    addr.sin_port = htons(kLanDiscovery);
++  }
++}
++
++void FromLanPort(const SocketObject& sock, sockaddr_in& addr) {
++  if (sock.system_link && sock.type == kXSockDgram && addr.sin_port == htons(kLanDiscovery)) {
++    addr.sin_port = htons(kTitleDiscovery);
++  }
++}
++
+ sockaddr_in ToHost(const N_XSOCKADDR_IN& name) {
+   sockaddr_in host{};
+   host.sin_family = name.sin_family;
+@@ -258,6 +276,7 @@
+ SocketObject::~SocketObject() = default;
+ 
+ kernel::X_STATUS SocketObject::Initialize() {
++  system_link = CurrentXAM().lan.started;
+   SocketProtocol native_proto = proto;
+   if (native_proto == kXIPProtoVDP) {
+     native_proto = kXIPProtoUDP;
+@@ -311,6 +330,7 @@
+ constexpr OptionRule kOptionRules[] = {
+     {kGuestSolSocket, 0x0002, OptionType::kBool, true, SOL_SOCKET, SO_ACCEPTCONN},
+     {kGuestSolSocket, 0x0004, OptionType::kBool, false, SOL_SOCKET, SO_REUSEADDR},
++    {kGuestSolSocket, 0x0008, OptionType::kBool, false, SOL_SOCKET, SO_KEEPALIVE},
+     {kGuestSolSocket, 0x0020, OptionType::kBool, false, SOL_SOCKET, SO_BROADCAST},
+     {kGuestSolSocket, 0x0080, OptionType::kLinger, false, SOL_SOCKET, SO_LINGER},
+     {kGuestSolSocket, ~static_cast<u32>(0x0080), OptionType::kDontLinger, false, SOL_SOCKET,
+@@ -532,7 +552,8 @@
+   if (name_len < sizeof(XSOCKADDR_IN) || name_len > kMaxSocketLength) {
+     return kernel::X_STATUS_UNSUCCESSFUL;
+   }
+-  const sockaddr_in host = ToHost(*name);
++  sockaddr_in host = ToHost(*name);
++  ToLanPort(*this, host);
+   int ret = socket.Connect(reinterpret_cast<const sockaddr*>(&host), sizeof(host));
+   if (ret < 0 && (nonblocking || !rex::platform::IsSocketWouldBlock() || !WaitConnected(*this))) {
+     return kernel::X_STATUS_UNSUCCESSFUL;
+@@ -545,7 +566,8 @@
+   if (name_len < sizeof(XSOCKADDR_IN) || name_len > kMaxSocketLength) {
+     return kernel::X_STATUS_UNSUCCESSFUL;
+   }
+-  const sockaddr_in host = ToHost(*name);
++  sockaddr_in host = ToHost(*name);
++  ToLanPort(*this, host);
+   int ret = socket.Bind(reinterpret_cast<const sockaddr*>(&host), sizeof(host));
+   if (ret < 0) {
+     return kernel::X_STATUS_UNSUCCESSFUL;
+@@ -563,7 +585,8 @@
+   if (host.sin_port == 0) {
+     return kernel::X_STATUS_INVALID_PARAMETER_1;
+   }
+-  host.sin_addr.s_addr = 0;
++  FromLanPort(*this, host);
++  if (!system_link) host.sin_addr.s_addr = 0;
+   FromHost(host, *name);
+   return kernel::X_STATUS_SUCCESS;
+ }
+@@ -605,6 +628,7 @@
+   auto accepted = table.Get<SocketObject>(handle);
+   accepted->socket = std::move(connection);
+   accepted->nonblocking = nonblocking;
++  accepted->system_link = system_link;
+   DisableNagle(*accepted);
+   if (kernel::XFAILED(Prepare(*accepted))) {
+     const int error = GetHostError();
+@@ -622,6 +646,7 @@
+ }
+ 
+ int SocketObject::Recv(u8* buf, u32 buf_len, u32 flags) const {
++  if (system_link && type == kXSockDgram) return RecvFrom(buf, buf_len, flags, nullptr, nullptr);
+   if (buf_len > kMaxSocketLength) {
+     return -1;
+   }
+@@ -635,6 +660,29 @@
+   return ret;
+ }
+ 
++// Both the synchronous and overlapped paths use the same nonblocking
++// receive. Consume rejected peeks too, or select will keep waking the title.
++static int ReceiveDatagram(const SocketObject& sock, u8* buf, i32 len, i32 flags,
++                           sockaddr_in& from, i32& from_len, bool wait) {
++  for (;;) {
++    from_len = sizeof(from);
++    int ret = sock.socket.RecvFrom(buf, len, flags, reinterpret_cast<sockaddr*>(&from), &from_len);
++    if (ret < 0 && wait && WaitToRetry(sock, SocketReady::kRead)) continue;
++    if (ret < 0 || !sock.system_link || sock.type != kXSockDgram ||
++        lan::AcceptSource(from.sin_addr.s_addr)) {
++      if (ret >= 0) FromLanPort(sock, from);
++      return ret;
++    }
++    if (flags & MSG_PEEK) {
++      sock.socket.RecvFrom(buf, len, flags & ~MSG_PEEK, reinterpret_cast<sockaddr*>(&from), &from_len);
++    }
++    // The rejected packet may be why select woke the title. Drain queued
++    // datagrams, but do not wait for another one in a synchronous call.
++    wait = false;
++    if (sock.closed) return -1;
++  }
++}
++
+ int SocketObject::RecvFrom(u8* buf, u32 buf_len, u32 flags, N_XSOCKADDR_IN* from,
+                            u32* from_len) const {
+   if (buf_len > kMaxSocketLength) {
+@@ -645,12 +693,8 @@
+   }
+   sockaddr_in nfrom{};
+   i32 nfromlen = sizeof(sockaddr_in);
+-  int ret;
+-  do {
+-    nfromlen = sizeof(sockaddr_in);
+-    ret = socket.RecvFrom(buf, static_cast<i32>(buf_len), static_cast<i32>(flags),
+-                          reinterpret_cast<sockaddr*>(&nfrom), &nfromlen);
+-  } while (ret == -1 && WaitToRetry(*this, SocketReady::kRead));
++  const int ret = ReceiveDatagram(*this, buf, static_cast<i32>(buf_len), static_cast<i32>(flags),
++                                  nfrom, nfromlen, true);
+   if (from) {
+     from->sin_family = nfrom.sin_family;
+     from->sin_addr = ntohl(nfrom.sin_addr.s_addr);
+@@ -676,8 +720,8 @@
+   sockaddr_in nfrom{};
+   i32 nfromlen = sizeof(nfrom);
+   result.received =
+-      socket.RecvFrom(buf, static_cast<i32>(std::min(buf_len, kMaxSocketLength)),
+-                      static_cast<i32>(flags), reinterpret_cast<sockaddr*>(&nfrom), &nfromlen);
++      ReceiveDatagram(*this, buf, static_cast<i32>(std::min(buf_len, kMaxSocketLength)),
++                      static_cast<i32>(flags), nfrom, nfromlen, false);
+   if (result.received == -1) {
+     result.would_block = rex::platform::IsSocketWouldBlock();
+     result.error = rex::platform::GetSocketError();
+@@ -751,18 +795,40 @@
+   if ((to && to_len < sizeof(XSOCKADDR_IN)) || buf_len > kMaxSocketLength) {
+     return -1;
+   }
+-  const sockaddr_in nto = to ? ToHost(*to) : sockaddr_in{};
+-
+-  int ret;
+-  do {
+-    ret = socket.SendTo(buf, static_cast<i32>(buf_len), static_cast<i32>(flags),
+-                        to ? reinterpret_cast<const sockaddr*>(&nto) : nullptr,
+-                        to ? static_cast<i32>(sizeof(nto)) : 0);
+-  } while (ret == -1 && WaitToRetry(*this, SocketReady::kWrite));
+-  if (ret == -1) {
+-    SetSendError(*this);
+-  }
+-  return ret;
++  sockaddr_in nto = to ? ToHost(*to) : sockaddr_in{};
++  ToLanPort(*this, nto);
++  auto send = [&] {
++    int ret;
++    do {
++      ret = socket.SendTo(buf, static_cast<i32>(buf_len), static_cast<i32>(flags),
++                          to ? reinterpret_cast<const sockaddr*>(&nto) : nullptr,
++                          to ? static_cast<i32>(sizeof(nto)) : 0);
++    } while (ret == -1 && WaitToRetry(*this, SocketReady::kWrite));
++    if (ret == -1) SetSendError(*this);
++    return ret;
++  };
++  if (!system_link || type != kXSockDgram || !to) return send();
++  // A limited broadcast would only reach the default route on many hosts.
++  if (nto.sin_addr.s_addr == INADDR_BROADCAST) {
++    auto targets = lan::DiscoveryTargets();
++    if (!targets.empty()) {
++      int result = -1;
++      for (u32 ip : targets) {
++        nto.sin_addr.s_addr = ip;
++        int sent = send();
++        if (sent >= 0) result = sent;
++      }
++      return result;
++    }
++  } else if (lan::OnLink(nto.sin_addr.s_addr)) {
++    return send();
++  }
++#if REX_PLATFORM_WIN32
++  SetHostError(WSAENETUNREACH);
++#else
++  SetHostError(ENETUNREACH);
++#endif
++  return -1;
+ }
+ 
+ void ShutdownSockets(kernel::IObjectTable& table) {
+--- a/src/xam/socket_object.h
++++ b/src/xam/socket_object.h
+@@ -146,6 +146,7 @@
+   SocketProtocol proto;
+   /** Cleared when the title sets the option that disables the secure transport. */
+   bool secure = true;
++  bool system_link = false;  // This socket was created after XNetStartup.
+   /** True after the title enabled non blocking mode, so calls return instead of waiting. */
+   bool nonblocking = false;
+   /** Event that Prepare binds to the native socket for readiness waits. */
+--- /dev/null
++++ b/src/xam/system_link.cpp
+@@ -0,0 +1,201 @@
++// IPv4 interface selection for System Link, adapted from the SOTR 0.10 LAN patch.
++#include "xam/system_link.h"
++
++#include <algorithm>
++#include <chrono>
++#include <rex/platform.h>
++#include <rex/platform/process.h>
++#if REX_PLATFORM_WIN32
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#else
++#include <arpa/inet.h>
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#endif
++
++namespace rex::xam::lan {
++namespace {
++struct InterfaceAddress {
++  u32 address;
++  u32 mask;
++  bool can_broadcast;
++};
++
++#if REX_PLATFORM_WIN32
++// The title checks the cable before WSAStartup. Balance our own reference.
++struct Winsock {
++  WSADATA data{};
++  bool ready = WSAStartup(MAKEWORD(2, 2), &data) == 0;
++  ~Winsock() {
++    if (ready)
++      WSACleanup();
++  }
++};
++#endif
++
++std::vector<InterfaceAddress> Interfaces() {
++  std::vector<InterfaceAddress> result;
++#if REX_PLATFORM_WIN32
++  static Winsock winsock;
++  if (!winsock.ready)
++    return result;
++  SOCKET probe = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
++  if (probe == INVALID_SOCKET) {
++    return result;
++  }
++  INTERFACE_INFO info[32];
++  DWORD bytes = 0;
++  if (WSAIoctl(probe, SIO_GET_INTERFACE_LIST, nullptr, 0, info, sizeof(info), &bytes, nullptr,
++               nullptr) == 0) {
++    for (DWORD i = 0; i < bytes / sizeof(INTERFACE_INFO); ++i) {
++      const u_long flags = info[i].iiFlags;
++      if (!(flags & IFF_UP) || (flags & IFF_LOOPBACK) ||
++          info[i].iiAddress.Address.sa_family != AF_INET) {
++        continue;
++      }
++      result.push_back({info[i].iiAddress.AddressIn.sin_addr.s_addr,
++                        info[i].iiNetmask.AddressIn.sin_addr.s_addr, (flags & IFF_BROADCAST) != 0});
++    }
++  }
++  ::closesocket(probe);
++#else
++  ifaddrs* list = nullptr;
++  if (getifaddrs(&list) == 0) {
++    for (ifaddrs* it = list; it; it = it->ifa_next) {
++      if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET || !it->ifa_netmask ||
++          !(it->ifa_flags & IFF_UP) || (it->ifa_flags & IFF_LOOPBACK)) {
++        continue;
++      }
++      result.push_back({reinterpret_cast<sockaddr_in*>(it->ifa_addr)->sin_addr.s_addr,
++                        reinterpret_cast<sockaddr_in*>(it->ifa_netmask)->sin_addr.s_addr,
++                        (it->ifa_flags & IFF_BROADCAST) != 0});
++    }
++    freeifaddrs(list);
++  }
++#endif
++  return result;
++}
++
++// Select the default route without transmitting a packet. An isolated LAN
++// may not have a default route, in which case use its first active interface.
++u32 PreferredAddress() {
++  auto fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
++#if REX_PLATFORM_WIN32
++  if (fd == INVALID_SOCKET)
++    return 0;
++  int len = sizeof(sockaddr_in);
++#else
++  if (fd < 0)
++    return 0;
++  socklen_t len = sizeof(sockaddr_in);
++#endif
++  sockaddr_in route{}, local{};
++  route.sin_family = AF_INET;
++  route.sin_port = htons(9);
++  route.sin_addr.s_addr = htonl(0xC0000201);
++  if (::connect(fd, reinterpret_cast<sockaddr*>(&route), sizeof(route)) == 0) {
++    ::getsockname(fd, reinterpret_cast<sockaddr*>(&local), &len);
++  }
++#if REX_PLATFORM_WIN32
++  ::closesocket(fd);
++#else
++  ::close(fd);
++#endif
++  return local.sin_addr.s_addr;
++}
++
++struct Network {
++  std::vector<InterfaceAddress> interfaces;
++  u32 local = 0;
++  std::vector<u32> discovery;
++
++  void Refresh() {
++    interfaces = Interfaces();
++    const auto selected = platform::GetEnvironmentValue("SOTR_SYSTEMLINK_ADDRESS");
++    const bool pinned = selected && !selected->empty();
++    in_addr address{};
++    if (pinned && inet_pton(AF_INET, selected->c_str(), &address) != 1) {
++      interfaces.clear();
++    }
++    std::erase_if(interfaces, [&](const auto& i) {
++      return !i.address || !i.mask || (pinned && i.address != address.s_addr);
++    });
++    local = 0;
++    discovery.clear();
++    if (interfaces.empty())
++      return;
++    local = interfaces.front().address;
++    if (interfaces.size() > 1) {
++      const u32 preferred = PreferredAddress();
++      for (const auto& i : interfaces) {
++        if (i.address == preferred)
++          local = preferred;
++      }
++    }
++    // A firewall may accept a reply to a direct datagram but drop replies
++    // to a broadcast. Never direct discovery to an off-link address.
++    if (auto peer = platform::GetEnvironmentValue("SOTR_SYSTEMLINK_PEER"); peer && !peer->empty()) {
++      if (inet_pton(AF_INET, peer->c_str(), &address) == 1 && Contains(address.s_addr) &&
++          (ntohl(address.s_addr) >> 24) != 127 && address.s_addr != local) {
++        discovery.push_back(address.s_addr);
++      }
++      return;
++    }
++    for (const auto& i : interfaces) {
++      if (!i.can_broadcast || ntohl(static_cast<u32>(~i.mask)) < 3)
++        continue;
++      const u32 target = i.address | ~i.mask;
++      if (std::ranges::find(discovery, target) == discovery.end())
++        discovery.push_back(target);
++    }
++  }
++
++  bool Contains(u32 ip) const {
++    if (!ip || ip == INADDR_BROADCAST)
++      return false;
++    if ((ntohl(ip) >> 24) == 127)
++      return true;
++    return std::ranges::any_of(
++        interfaces, [ip](const auto& i) { return (ip & i.mask) == (i.address & i.mask); });
++  }
++};
++
++// Recheck the host's interfaces periodically, not for every game datagram.
++static std::mutex cache_mutex;
++static Network cached;
++static std::chrono::steady_clock::time_point expires{};
++template <class F>
++auto WithNetwork(F read) {
++  using Clock = std::chrono::steady_clock;
++  std::lock_guard lock(cache_mutex);
++  if (Clock::now() >= expires) {
++    cached.Refresh();
++    expires = Clock::now() + std::chrono::seconds(2);
++  }
++  return read(cached);
++}
++}  // namespace
++
++u32 LocalAddress() {
++  return WithNetwork([](const Network& net) { return net.local; });
++}
++
++bool OnLink(u32 address) {
++  return WithNetwork([address](const Network& net) { return net.Contains(address); });
++}
++
++bool AcceptSource(u32 address) {
++  return WithNetwork([address](const Network& net) {
++    return net.Contains(address) && !std::ranges::any_of(net.interfaces, [address](const auto& i) {
++             return i.address == address;
++           });
++  });
++}
++
++std::vector<u32> DiscoveryTargets() {
++  return WithNetwork([](const Network& net) { return net.discovery; });
++}
++}  // namespace rex::xam::lan
+--- /dev/null
++++ b/src/xam/system_link.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++#include <array>
++#include <atomic>
++#include <mutex>
++#include <unordered_map>
++#include <vector>
++#include <rex/types.h>
++
++namespace rex::xam::lan {
++
++// One title owns the peer identities and the XNet port, even across a title relaunch.
++struct State {
++  std::atomic<bool> started{false};
++  std::atomic<u16> port{3074};
++  std::mutex mutex;
++  std::unordered_map<u32, std::array<u8, 36>> peers;
++};
++
++// IPv4 addresses in this interface are in network byte order.
++u32 LocalAddress();
++bool OnLink(u32 address);
++bool AcceptSource(u32 address);
++std::vector<u32> DiscoveryTargets();
++
++}  // namespace rex::xam::lan
+--- a/src/xam/user_profile.cpp
++++ b/src/xam/user_profile.cpp
+@@ -9,6 +9,7 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <charconv>
+ #include <sstream>
+ 
+ #include <format>
+@@ -16,6 +17,7 @@
+ 
+ #include <rex/logging/log_category.h>
+ #include <rex/platform/file.h>
++#include <rex/platform/process.h>
+ #include <rex/xam/content_manager.h>
+ #include <rex/xam/user_profile.h>
+ 
+@@ -25,6 +27,18 @@
+   // A title rejects any XUID with bits 54 or 55 set (mask 0x00C0000000000000).
+   xuid_ = 0xB13EBABEBABEBABE;
+   name_ = "User";
++
++  // Preserve the stock save folder unless a second LAN player explicitly
++  // selects another local identity. Match the previous SOTR instance numbering.
++  if (auto value = platform::GetEnvironmentValue("SOTR_SYSTEMLINK_INSTANCE")) {
++    u16 instance = 0;
++    const char* end = value->data() + value->size();
++    const auto parsed = std::from_chars(value->data(), end, instance);
++    if (parsed.ec == std::errc{} && parsed.ptr == end && instance) {
++      xuid_ += static_cast<u64>(instance) << 2;
++      name_ = std::format("User{}", instance);
++    }
++  }
+ 
+   // XPROFILE_GAMER_YAXIS_INVERSION
+   AddSetting(std::make_unique<Int32Setting>(0x10040002, 0));
+--- a/src/xam/xam_net.cpp
++++ b/src/xam/xam_net.cpp
+@@ -12,7 +12,9 @@
+ #include <algorithm>
+ #include <bit>
+ #include <cstring>
++#include <format>
+ #include <limits>
++#include <random>
+ #include <span>
+ #include <utility>
+ #include <vector>
+@@ -39,6 +41,7 @@
+ #include <rex/kernel/types/status.h>
+ #include <rex/kernel/heap.h>
+ #include "xam/argument_check.h"
++#include "xam/categories.h"
+ #include "xam/stub_log.h"
+ #include "xam/xam_bodies.h"
+ #include "xam/xam_state.h"
+@@ -76,8 +79,19 @@
+   return *CurrentTitle().threads.GetCallingThread();
+ }
+ 
++// The title treats a negative socket descriptor as a failure. Keep real
++// object handles inside the kernel, including the pin for overlapped I/O.
++u32 SocketHandle(u32 descriptor) {
++  if (descriptor & 3) return kernel::kXInvalidHandleValue;
++  return descriptor | kernel::kHandleBase;
++}
++
++u32 Descriptor(u32 handle, bool system_link) {
++  return system_link ? handle & ~kernel::kHandleBase : handle;
++}
++
+ Pinned<SocketObject> GetSocket(u32 socket_handle) {
+-  auto socket = CurrentTitle().objects.Get<SocketObject>(socket_handle);
++  auto socket = CurrentTitle().objects.Get<SocketObject>(SocketHandle(socket_handle));
+   if (!socket || socket->closed) {
+     CurrentThread().SetLastError(kWSAENOTSOCK);
+     return {};
+@@ -243,10 +257,17 @@
+     std::memcpy(CurrentXAM().GetNetStartupParams().data(), params, sizeof(XNetStartupParams));
+   }
+ 
++  CurrentXAM().lan.started = true;
++  REXXAM_INFO("System Link: XNet started, local IPv4 {:08X}", ntohl(lan::LocalAddress()));
+   return 0;
+ }
+ 
+ u32 NetDll_XNetCleanup_entry([[maybe_unused]] u32 caller, [[maybe_unused]] MappedVoid params) {
++  auto& state = CurrentXAM().lan;
++  state.started = false;
++  state.port = 3074;
++  std::lock_guard lock(state.mutex);
++  state.peers.clear();
+   return 0;
+ }
+ 
+@@ -268,9 +289,21 @@
+   }
+ }
+ 
+-u32 NetDll_XNetRandom_entry([[maybe_unused]] u32 caller, MappedVoid buffer_ptr, u32 length) {
+-  std::memset(buffer_ptr, 0xBB, length);
+-
++void FillRandom(void* dest, u32 length) {
++  thread_local std::random_device rng;
++  auto* out = static_cast<u8*>(dest);
++  while (length) {
++    const auto value = rng();
++    const u32 count = std::min<u32>(length, sizeof(value));
++    std::memcpy(out, &value, count);
++    out += count;
++    length -= count;
++  }
++}
++
++u32 NetDll_XNetRandom_entry(u32, MappedVoid buffer_ptr, u32 length) {
++  if (!InGuestRange(CurrentTitle().heap, buffer_ptr.GetGuestAddress(), length)) return kWSAEFAULT;
++  FillRandom(buffer_ptr.GetHostPtr(), length);
+   return 0;
+ }
+ 
+@@ -392,7 +425,7 @@
+         CompleteReceive(overlapped, from_ptr, from_len, event_handle, outcome);
+       };
+       const bool started =
+-          socket->StartReceive(CurrentTitle().objects, CurrentTitle().objects.Get(socket_handle),
++          socket->StartReceive(CurrentTitle().objects, CurrentTitle().objects.Get(SocketHandle(socket_handle)),
+                                buf, buf_len, 0, std::move(complete));
+       CurrentThread().SetLastError(started ? kWSAIOPending : kWSAEWOULDBLOCK);
+       return -1;
+@@ -620,60 +653,123 @@
+   static const u32 kXNetGetXNAddrTroubleshoot = 0x00008000;
+ };
+ 
+-u32 NetDll_XNetGetTitleXnAddr_entry([[maybe_unused]] u32 caller, GuestPtrT<XNADDR> addr_ptr) {
+-  addr_ptr->ina.s_addr = htonl(INADDR_LOOPBACK);
+-  addr_ptr->inaOnline.s_addr = 0;
+-  addr_ptr->wPortOnline = 0;
+-
+-  // A zero abEnet makes titles that derive random numbers from it fail.
+-  std::memset(addr_ptr->abEnet, 0xCC, 6);
+-
+-  std::memset(addr_ptr->abOnline, 0, 20);
+-
+-  return XnAddrStatus::kXNetGetXNAddrStatic;
+-}
+-
+-u32 NetDll_XNetGetDebugXnAddr_entry([[maybe_unused]] u32 caller, GuestPtrT<XNADDR> addr_ptr) {
+-  addr_ptr.Zero();
+-
++// System Link advertises a locally administered console MAC. Keep the same
++// identity when a datagram arrives before the peer's first advertisement.
++void DescribeConsole(u32 address, XNADDR& out) {
++  out = {};
++  out.ina.s_addr = address;
++  out.abEnet[0] = 0x02;
++  std::memcpy(out.abEnet + 1, &address, 4);
++}
++
++u32 NetDll_XNetGetTitleXnAddr_entry(u32, GuestPtrT<XNADDR> out) {
++  if (!out) return kWSAEINVAL;
++  const u32 ip = lan::LocalAddress();
++  if (!ip) {
++    out.Zero();
++    return XnAddrStatus::kXNetGetXNAddrNone;
++  }
++  DescribeConsole(ip, *out.GetHostPtr());
++  return XnAddrStatus::kXNetGetXNAddrStatic | XnAddrStatus::kXNetGetXNAddrEthernet;
++}
++
++u32 NetDll_XNetGetDebugXnAddr_entry(u32, GuestPtrT<XNADDR> out) {
++  if (out) out.Zero();
+   return XnAddrStatus::kXNetGetXNAddrNone;
+ }
+ 
+-u32 NetDll_XNetXnAddrToMachineId_entry([[maybe_unused]] u32 caller,
+-                                       [[maybe_unused]] GuestPtrT<XNADDR> addr_ptr,
+-                                       [[maybe_unused]] MappedU32 id_ptr) {
+-  // Non zero means the title is not signed in to Live.
+-  return 1;
+-}
+-
+-void NetDll_XNetInAddrToString_entry([[maybe_unused]] u32 caller, [[maybe_unused]] u32 in_addr,
+-                                     MappedString string_out, u32 string_size) {
+-  rex::string::CopyTruncating(string_out, "666.666.666.666", string_size);
+-}
+-
+-u32 NetDll_XNetXnAddrToInAddr_entry([[maybe_unused]] u32 caller, GuestPtrT<XNADDR> xn_addr,
+-                                    [[maybe_unused]] MappedVoid xid, MappedVoid in_addr) {
+-  if (!xn_addr || !in_addr) {
+-    return 1;
+-  }
+-  u32 addr = 0;
+-  std::memcpy(&addr, &xn_addr->inaOnline, sizeof(addr));
+-  if (!addr) {
+-    std::memcpy(&addr, &xn_addr->ina, sizeof(addr));
+-  }
+-  std::memcpy(in_addr.GetHostPtr(), &addr, sizeof(addr));
+-  return addr ? 0 : 1;
+-}
+-
+-u32 NetDll_XNetInAddrToXnAddr_entry([[maybe_unused]] u32 caller,
+-                                    [[maybe_unused]] MappedVoid in_addr,
+-                                    [[maybe_unused]] GuestPtrT<XNADDR> xn_addr,
+-                                    [[maybe_unused]] MappedVoid xid) {
+-  return 1;
+-}
+-
+-u32 NetDll_XNetSetSystemLinkPort_entry([[maybe_unused]] u32 caller, [[maybe_unused]] u32 port) {
+-  return 1;
++u32 NetDll_XNetXnAddrToMachineId_entry(u32, GuestPtrT<XNADDR> addr, MappedU64 id) {
++  if (!addr || !id) return kWSAEINVAL;
++  u64 value = 0;
++  for (u8 byte : addr->abEnet) value = (value << 8) | byte;
++  *id = value;
++  return 0;
++}
++
++void NetDll_XNetInAddrToString_entry(u32, u32 ip, MappedString out, u32 size) {
++  if (!out || !size) return;
++  const auto text = std::format("{}.{}.{}.{}", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
++  rex::string::CopyTruncating(out, text.c_str(), size);
++}
++
++u32 NetDll_XNetXnAddrToInAddr_entry(u32, GuestPtrT<XNADDR> addr, MappedVoid, MappedVoid out) {
++  if (!addr || !out) return kWSAEINVAL;
++  auto& state = CurrentXAM().lan;
++  // Preserve the SDK's online-address preference outside System Link.
++  u32 ip = addr->ina.s_addr;
++  if (!state.started && addr->inaOnline.s_addr) ip = addr->inaOnline.s_addr;
++  if (state.started && !lan::OnLink(ip)) return kWSAEINVAL;
++  if (ip && state.started) {
++    std::lock_guard lock(state.mutex);
++    if (state.peers.size() < 256 || state.peers.contains(ip)) {
++      static_assert(sizeof(XNADDR) == 36);
++      std::memcpy(state.peers[ip].data(), addr.GetHostPtr(), sizeof(XNADDR));
++    }
++  }
++  std::memcpy(out.GetHostPtr(), &ip, sizeof(ip));
++  return ip ? 0 : 1;
++}
++
++u32 NetDll_XNetInAddrToXnAddr_entry(u32, u32 address, GuestPtrT<XNADDR> out, MappedVoid) {
++  const u32 ip = htonl(address);
++  if (!out || !lan::OnLink(ip)) return kWSAEINVAL;
++  auto& state = CurrentXAM().lan;
++  std::lock_guard lock(state.mutex);
++  if (auto it = state.peers.find(ip); it != state.peers.end()) {
++    std::memcpy(out.GetHostPtr(), it->second.data(), sizeof(XNADDR));
++  } else {
++    DescribeConsole(ip, *out.GetHostPtr());
++  }
++  return 0;
++}
++
++u32 NetDll_XNetUnregisterInAddr_entry(u32, u32 address) {
++  auto& state = CurrentXAM().lan;
++  std::lock_guard lock(state.mutex);
++  state.peers.erase(htonl(address));
++  return 0;
++}
++
++u32 NetDll_XNetSetSystemLinkPort_entry(u32, u32 port) {
++  if (port > 65535) return kWSAEINVAL;
++  CurrentXAM().lan.port = static_cast<u16>(port);
++  return 0;
++}
++
++u32 NetDll_XNetGetSystemLinkPort_entry(u32, MappedU16 out) {
++  if (!out) return kWSAEINVAL;
++  *out = CurrentXAM().lan.port.load();
++  return 0;
++}
++
++// The title uses unencrypted System Link datagrams. These XNet calls describe
++// the LAN session only. There is no Xbox Live transport or key exchange.
++u32 NetDll_XNetCreateKey_entry(u32, MappedVoid id, MappedVoid key) {
++  if (!id || !key) return kWSAEINVAL;
++  FillRandom(id.GetHostPtr(), 8);
++  FillRandom(key.GetHostPtr(), 16);
++  static_cast<u8*>(id.GetHostPtr())[0] &= 0x0f;
++  return 0;
++}
++
++u32 NetDll_XNetRegisterKey_entry(u32, MappedVoid id, MappedVoid key) {
++  return id && key ? 0 : kWSAEINVAL;
++}
++
++u32 NetDll_XNetUnregisterKey_entry(u32, MappedVoid id) {
++  return id ? 0 : kWSAEINVAL;
++}
++
++u32 NetDll_XNetReplaceKey_entry(u32, MappedVoid old_id, MappedVoid new_id) {
++  return old_id && new_id ? 0 : kWSAEINVAL;
++}
++
++u32 NetDll_XNetConnect_entry(u32, u32 ip) {
++  return lan::OnLink(htonl(ip)) ? 0 : kWSAEINVAL;
++}
++
++u32 NetDll_XNetGetConnectStatus_entry(u32, u32 ip) {
++  return lan::OnLink(htonl(ip)) ? 2 : 3; // CONNECTED or LOST
+ }
+ 
+ struct XEthernetStatus {
+@@ -684,8 +780,10 @@
+   static const u32 kXNetEthernetLinkHalfDuplex = 0x10;
+ };
+ 
+-u32 NetDll_XNetGetEthernetLinkStatus_entry([[maybe_unused]] u32 caller) {
+-  return 0;
++u32 NetDll_XNetGetEthernetLinkStatus_entry(u32) {
++  if (!lan::LocalAddress()) return 0;
++  return XEthernetStatus::kXNetEthernetLinkActive | XEthernetStatus::kXNetEthernetLink100Mbps |
++         XEthernetStatus::kXNetEthernetLinkFullDuplex;
+ }
+ 
+ u32 NetDll_XNetDnsLookup_entry([[maybe_unused]] u32 caller, [[maybe_unused]] MappedString host,
+@@ -741,7 +839,7 @@
+ u32 NetDll_XNetQosListen_entry([[maybe_unused]] u32 caller, [[maybe_unused]] MappedVoid id,
+                                [[maybe_unused]] MappedVoid data, [[maybe_unused]] u32 data_size,
+                                [[maybe_unused]] u32 r7, [[maybe_unused]] u32 flags) {
+-  return kernel::X_ERROR_FUNCTION_FAILED;
++  return CurrentXAM().lan.started ? 0 : kernel::X_ERROR_FUNCTION_FAILED;
+ }
+ 
+ u32 NetDll_inet_addr_entry(MappedString addr_ptr) {
+@@ -781,14 +879,15 @@
+     CurrentThread().SetLastError(kernel::xboxkrnl::RtlNtStatusToDosError(kernel::ToXStatus(added)));
+     return -1;
+   }
+-  if (kernel::XFAILED((*table.Get<SocketObject>(*added)).Initialize())) {
++  auto socket = table.Get<SocketObject>(*added);
++  if (kernel::XFAILED(socket->Initialize())) {
+     const u32 error = rex::platform::GetSocketError();
+     kernel::CloseOwned(table, *added);
+     CurrentThread().SetLastError(error);
+     return -1;
+   }
+ 
+-  return *added;
++  return Descriptor(*added, socket->system_link);
+ }
+ 
+ u32 NetDll_closesocket_entry([[maybe_unused]] u32 caller, u32 socket_handle) {
+@@ -798,7 +897,7 @@
+   }
+ 
+   socket->CancelReceive();
+-  if (!socket->Cancel() || !CurrentTitle().objects.Close(socket_handle)) {
++  if (!socket->Cancel() || !CurrentTitle().objects.Close(SocketHandle(socket_handle))) {
+     CurrentThread().SetLastError(kWSAENOTSOCK);
+     return -1;
+   }
+@@ -981,7 +1080,7 @@
+                     std::clamp(native_len - 2, 0, static_cast<int>(sizeof(native_addr.sa_data)))));
+     *addrlen_ptr = native_len;
+   }
+-  return new_socket;
++  return Descriptor(new_socket, socket->system_link);
+ }
+ 
+ struct x_fd_set {
+@@ -1002,7 +1101,7 @@
+       return true;
+     }
+     for (const u32 socket_handle : GetEntries(guest_set)) {
+-      auto socket = CurrentTitle().objects.Get<SocketObject>(socket_handle);
++      auto socket = CurrentTitle().objects.Get<SocketObject>(SocketHandle(socket_handle));
+       if (!socket || socket->closed) {
+         return false;
+       }
+@@ -1027,7 +1126,7 @@
+     u32 count = 0;
+     for (size_t i = 0; i < sockets.size(); ++i) {
+       if (ready[i] != rex::platform::SocketReady::kNone) {
+-        entries[count++] = sockets[i].GetHandle();
++        entries[count++] = Descriptor(sockets[i].GetHandle(), sockets[i]->system_link);
+       }
+     }
+     guest_set->fd_count = count;
+@@ -1231,6 +1330,14 @@
+ }  // namespace xam
+ }  // namespace rex
+ 
++REX_XAM_BODY(__imp__NetDll_XNetConnect, rex::xam::NetDll_XNetConnect_entry)
++REX_XAM_BODY(__imp__NetDll_XNetCreateKey, rex::xam::NetDll_XNetCreateKey_entry)
++REX_XAM_BODY(__imp__NetDll_XNetGetConnectStatus, rex::xam::NetDll_XNetGetConnectStatus_entry)
++REX_XAM_BODY(__imp__NetDll_XNetGetSystemLinkPort, rex::xam::NetDll_XNetGetSystemLinkPort_entry)
++REX_XAM_BODY(__imp__NetDll_XNetRegisterKey, rex::xam::NetDll_XNetRegisterKey_entry)
++REX_XAM_BODY(__imp__NetDll_XNetReplaceKey, rex::xam::NetDll_XNetReplaceKey_entry)
++REX_XAM_BODY(__imp__NetDll_XNetUnregisterInAddr, rex::xam::NetDll_XNetUnregisterInAddr_entry)
++REX_XAM_BODY(__imp__NetDll_XNetUnregisterKey, rex::xam::NetDll_XNetUnregisterKey_entry)
+ REX_XAM_BODY(__imp__NetDll_XNetStartup, rex::xam::NetDll_XNetStartup_entry)
+ REX_XAM_BODY(__imp__NetDll_XNetCleanup, rex::xam::NetDll_XNetCleanup_entry)
+ REX_XAM_BODY(__imp__NetDll_XNetGetOpt, rex::xam::NetDll_XNetGetOpt_entry)
+--- a/src/xam/xam_state.h
++++ b/src/xam/xam_state.h
+@@ -35,6 +35,7 @@
+ 
+ #include "xam/achievement_manager.h"
+ #include "xam/content_manager.h"
++#include "xam/system_link.h"
+ 
+ namespace rex::ui {
+ class IUISystem;
+@@ -126,6 +127,8 @@
+   u32 GetOnlineSchemaAddress() const { return online_schema_address_; }
+ 
+   void SetOnlineSchemaAddress(u32 address) { online_schema_address_ = address; }
++
++  lan::State lan;
+ 
+   /** Returns the XNetStartup parameter bytes, all 0 until the title sets them. */
+   std::array<u8, 13>& GetNetStartupParams() { return net_startup_params_; }
+--- a/tests/unit/kernel/net_test.cpp
++++ b/tests/unit/kernel/net_test.cpp
+@@ -1620,3 +1620,142 @@
+     CHECK(c.XAM("NetDll_XNetXnAddrToInAddr", {0, xn_addr, 0, in_addr}) != 0);
+   });
+ }
++
++REX_TEST_CASE("System Link: LAN identity, session and address registration",
++              "[kernel][net][systemlink]") {
++  KernelFixture fixture;
++  fixture.RunOnGuestThread([](Caller& c) {
++    REQUIRE(c.XAM("NetDll_XNetStartup", {1, 0}) == 0);
++    const u32 addr = c.Alloc(36);
++    const u32 cable = c.XAM("NetDll_XNetGetEthernetLinkStatus", {1});
++    const u32 status = c.XAM("NetDll_XNetGetTitleXnAddr", {1, addr});
++    if (cable) {
++      CHECK((cable & 1) == 1);
++      CHECK(status == 6);
++      CHECK(c.Load32(addr) != 0);
++      CHECK(c.Load32(addr) != kLoopback);
++      CHECK(c.Load8(addr + 10) == 2);
++    } else {
++      CHECK(status == 1);
++      CHECK(c.Load32(addr) == 0);
++    }
++    const u32 port = c.Alloc(4);
++    CHECK(c.XAM("NetDll_XNetGetSystemLinkPort", {1, port}) == 0);
++    CHECK(c.Load32(port) == (3074u << 16));
++    CHECK(c.XAM("NetDll_XNetSetSystemLinkPort", {1, 3100}) == 0);
++    CHECK(c.XAM("NetDll_XNetGetSystemLinkPort", {1, port}) == 0);
++    CHECK(c.Load32(port) == (3100u << 16));
++    const u32 id = c.Alloc(8);
++    const u32 key = c.Alloc(16);
++    REQUIRE(c.XAM("NetDll_XNetCreateKey", {1, id, key}) == 0);
++    CHECK((c.Load8(id) & 0xf0) == 0);
++    CHECK((c.Load32(key) | c.Load32(key + 4) | c.Load32(key + 8) | c.Load32(key + 12)) != 0);
++    CHECK(c.XAM("NetDll_XNetRegisterKey", {1, id, key}) == 0);
++    const u32 ip = c.Alloc(4);
++    const u32 peer = c.Alloc(36);
++    const u32 machine = c.Alloc(8);
++    c.Store32(addr, kLoopback);
++    c.Store32(addr + 4, 0x01020304);
++    c.Store32(addr + 12, 0x12345678);
++    REQUIRE(c.XAM("NetDll_XNetXnAddrToInAddr", {1, addr, id, ip}) == 0);
++    CHECK(c.Load32(ip) == kLoopback);
++    CHECK(c.XAM("NetDll_XNetConnect", {1, kLoopback}) == 0);
++    CHECK(c.XAM("NetDll_XNetGetConnectStatus", {1, kLoopback}) == 2);
++    REQUIRE(c.XAM("NetDll_XNetInAddrToXnAddr", {1, kLoopback, peer, 0}) == 0);
++    CHECK(c.Load32(peer + 12) == 0x12345678);
++    CHECK(c.XAM("NetDll_XNetXnAddrToMachineId", {1, peer, machine}) == 0);
++    CHECK(c.Load32(machine + 4) == 0x12345678);
++    CHECK(c.XAM("NetDll_XNetUnregisterInAddr", {1, kLoopback}) == 0);
++    REQUIRE(c.XAM("NetDll_XNetInAddrToXnAddr", {1, kLoopback, peer, 0}) == 0);
++    CHECK(c.Load32(peer + 12) != 0x12345678);
++    CHECK(c.XAM("NetDll_XNetUnregisterKey", {1, id}) == 0);
++    CHECK(c.XAM("NetDll_XNetCleanup", {1, 0}) == 0);
++    CHECK(c.XAM("NetDll_XNetGetSystemLinkPort", {1, port}) == 0);
++    CHECK(c.Load32(port) == (3074u << 16));
++  });
++}
++
++REX_TEST_CASE("System Link: positive descriptors survive select and overlapped UDP",
++              "[kernel][net][systemlink]") {
++  KernelFixture fixture;
++  fixture.RunOnGuestThread([](Caller& c) {
++    REQUIRE(c.XAM("NetDll_XNetStartup", {1, 0}) == 0);
++    REQUIRE(c.XAM("NetDll_WSAStartup", {1, 0x0202, c.Alloc(0x200)}) == 0);
++    const Receive r = PrepareReceive(c, 16, true);
++    REQUIRE(r.socket < 0x80000000);
++    REQUIRE(SetOption(c, r.socket, 0xFFFF, 0x20, 1) == 0);
++    const u32 set = SocketSet(c, {r.socket});
++    SendDatagram(c, r.port);
++    REQUIRE(c.XAM("NetDll_select", {1, 0, set, 0, 0, Timeval(c, 2, 0)}) == 1);
++    CHECK(c.Load32(set + 4) == r.socket);
++    const u32 data = c.Alloc(8);
++    CHECK(c.XAM("NetDll_recvfrom", {1, r.socket, data, 8, 2, 0, 0}) == 8);
++    CHECK(c.XAM("NetDll_recvfrom", {1, r.socket, data, 8, 0, 0, 0}) == 8);
++    CHECK(c.Load32(data) == 0x11223344);
++    REQUIRE(StartPendingReceive(c, r) == kWSAIOPending);
++    SendDatagram(c, r.port);
++    REQUIRE(Signaled(c, r.event, 5000));
++    CheckPayload(c, r);
++    CheckLoopbackFrom(c, r);
++    Finish(c, r);
++    CHECK(c.XAM("NetDll_WSACleanup", {1}) == 0);
++    CHECK(c.XAM("NetDll_XNetCleanup", {1, 0}) == 0);
++  });
++}
++
++// Only run within the private two-host network created by tests/system_link_lan.sh.
++REX_TEST_CASE("System Link: discover and reply across a virtual LAN", "[.lan-pair]") {
++  KernelFixture fixture;
++  fixture.RunOnGuestThread([](Caller& c) {
++    REQUIRE(c.XAM("NetDll_XNetStartup", {1, 0}) == 0);
++    REQUIRE(c.XAM("NetDll_WSAStartup", {1, 0x0202, c.Alloc(0x200)}) == 0);
++    const u32 local = c.Alloc(36);
++    REQUIRE(c.XAM("NetDll_XNetGetTitleXnAddr", {1, local}) == 6);
++    const u32 ip = c.Load32(local);
++    constexpr u32 client = 0xC0000201, host = 0xC0000202;
++    REQUIRE((ip == client || ip == host));
++    const u32 fd = c.XAM("NetDll_socket", {1, 2, 2, 17});
++    REQUIRE(fd < 0x80000000);
++    REQUIRE(SetOption(c, fd, 0xFFFF, 0x20, 1) == 0);
++    const u32 address = LoopbackAddress(c, 1000);
++    c.Store32(address + 4, 0);
++    REQUIRE(c.XAM("NetDll_bind", {1, fd, address, 16}) == 0);
++    REQUIRE(PortOf(c, fd) == 1000);
++    c.Store32(address + 4, 0xC6336401);
++    CHECK(c.XAM("NetDll_sendto", {1, fd, local, 36, 0, address, 16}) == kSocketError);
++    const u32 sender = c.Alloc(16);
++    const u32 size = c.Alloc(4);
++    const u32 peer = c.Alloc(36);
++    const u32 target = ip == client ? host : client;
++    // The client broadcasts its XNADDR and must not see its own datagram.
++    for (int attempt = 0; attempt < 20; ++attempt) {
++      if (ip == client && attempt % 2 == 0) {
++        c.Store32(address + 4, 0xFFFFFFFF);
++        REQUIRE(c.XAM("NetDll_sendto", {1, fd, local, 36, 0, address, 16}) == 36);
++      }
++      const u32 set = SocketSet(c, {fd});
++      if (!c.XAM("NetDll_select", {1, 0, set, 0, 0, Timeval(c, 0, 400000)})) continue;
++      c.Store32(size, 16);
++      const u32 bytes = c.XAM("NetDll_recvfrom", {1, fd, peer, 36, 0, sender, size});
++      if (bytes == kSocketError) {
++        CHECK(c.XAM("NetDll_WSAGetLastError") == 10035);
++        continue;
++      }
++      REQUIRE(bytes == 36);
++      REQUIRE(c.Load32(sender + 4) == target);
++      CHECK((c.Load32(sender) & 0xFFFF) == 1000);
++      REQUIRE(c.Load32(peer) == target);
++      REQUIRE(c.Load32(peer + 12) != c.Load32(local + 12));
++      REQUIRE(c.XAM("NetDll_XNetXnAddrToInAddr", {1, peer, 0, address + 4}) == 0);
++      REQUIRE(c.Load32(address + 4) == target);
++      if (ip == host) {
++        REQUIRE(c.XAM("NetDll_sendto", {1, fd, local, 36, 0, address, 16}) == 36);
++      }
++      CHECK(c.XAM("NetDll_closesocket", {1, fd}) == 0);
++      CHECK(c.XAM("NetDll_WSACleanup", {1}) == 0);
++      CHECK(c.XAM("NetDll_XNetCleanup", {1, 0}) == 0);
++      return;
++    }
++    FAIL("No System Link peer replied");
++  });
++}
