@@ -14,6 +14,7 @@
   import { buildLaunchConfig } from './js/launch-config.js';
   import { menuHints } from './js/menu-hints';
   import { createMainView } from './js/menu.js';
+  import AspectDialog from './components/AspectDialog.svelte';
   import { createProfiles } from './js/profiles.js';
   import { createRules, createState, migrateFps, uiState } from './js/state.js';
   import type { Context, Settings, Caps } from './js/types';
@@ -50,7 +51,8 @@
       if (view.rows.length && !view.rows.some(row => row.key === active)) active = view.rows[0].key;
     },
   };
-  const main = createMainView(ctx);
+  let aspectDialog: AspectDialog;
+  const main = createMainView(ctx, () => aspectDialog.open());
   let savePrompt: Prompt;
   let profilePrompt: Prompt;
   let panel: SettingsPanel;
@@ -141,6 +143,7 @@
 <svelte:document onclick={externalLink} onkeydown={dismissPanel} />
 <div class="stage">
   <div id="launchStatus" role="status" aria-live="polite">{status}</div>
+  <AspectDialog {ctx} bind:this={aspectDialog} />
   <SettingsPanel {ctx} bind:this={panel} bind:opened={setupOpen} openBuild={() => { panel.hide(); build.openBuild(); }} />
   <BuildPanel {ctx} bind:this={build} bind:opened={buildOpen} bind:busy showBuilds={found => panel.showBuilds(found)} />
   <Prompt id="savePrompt" title={t('saves.title')} bind:this={savePrompt}>
@@ -181,6 +184,7 @@
               nav={!!row.nav} active={active === row.key} focus={() => active = row.key}
               cycle={row.nav ? undefined : dir => cycle(row.key, dir)} activate={() => {
                 if (row.nav) { active = row.key; choices.view = row.nav; ctx.render(); }
+                else if (row.key === 'shadowAspect' && choices.shadowAspect === 'custom') aspectDialog.open();
                 else cycle(row.key, 1);
               }} />
           {/each}

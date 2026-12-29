@@ -2,6 +2,7 @@
 // Menu state (restored from the host's SAVED_STATE) and the rules derived from
 // it and the host's capabilities.
 import { newBinds } from './remap.js';
+import { ASPECTS, HEIGHTS, validSize } from './shadow.js';
 
 /** Frame rates for D3D12 ROV, and for RTV and Vulkan. Both start at 30, so
  * an index means the same rate in either list (up to 144). */
@@ -19,8 +20,10 @@ export const FPS_VERSION = 2;
 const DEFAULTS = {
   lang: 0, path: 1, fps: 2, res: 0, display: 0, mouse: 0, glyphs: 2, vkpath: 1,
   vsyncMode: -1, backend: 0, linuxRenderer: 0, build: null, profile: '',
+  shadowAspect: '16:9', customWidth: 1280, customHeight: 720,
+  shadowResolution: 0, shadowMinHeight: 0,
 };
-const STRING_KEYS = ['build'];
+const STRING_KEYS = ['build', 'shadowAspect'];
 
 /**
  * @param {import('./types').SavedState | undefined} saved
@@ -42,6 +45,14 @@ export function createState(saved, languages) {
   if (state.path !== 0) state.path = 1;
   if (state.vkpath !== 0) state.vkpath = 1;
   if (state.backend !== 1) state.backend = 0;
+  if (!['auto', 'custom', ...Object.keys(ASPECTS)].includes(state.shadowAspect))
+    state.shadowAspect = DEFAULTS.shadowAspect;
+  if (!validSize(state.customWidth, state.customHeight)) {
+    state.customWidth = DEFAULTS.customWidth;
+    state.customHeight = DEFAULTS.customHeight;
+    if (state.shadowAspect === 'custom') state.shadowAspect = DEFAULTS.shadowAspect;
+  }
+  if (![0, ...HEIGHTS].includes(state.shadowResolution)) state.shadowResolution = 0;
   return state;
 }
 
@@ -66,7 +77,10 @@ export function migrateFps(state, rules, saved) {
 export function uiState(state, rules) {
   const { lang, path, fps, res, display, mouse, glyphs, vkpath, vsyncMode, backend, linuxRenderer } = state;
   const build = rules.curBuild();
-  return { lang, path, fps, fpsVersion: FPS_VERSION, res, display, mouse, glyphs, vkpath, vsyncMode, backend, linuxRenderer, build: build ? build.id : null };
+  const { shadowAspect, customWidth, customHeight, shadowResolution, shadowMinHeight } = state;
+  return { lang, path, fps, fpsVersion: FPS_VERSION, res, display, mouse, glyphs, vkpath, vsyncMode,
+    backend, linuxRenderer, shadowAspect, customWidth, customHeight, shadowResolution,
+    shadowMinHeight, build: build ? build.id : null };
 }
 
 /**

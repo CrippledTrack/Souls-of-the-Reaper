@@ -50,8 +50,9 @@ rebuilding it. Only Shadow builds initialize the converter submodule. The first 
 display a dark window. See the [Vulkan requirements](../../docs/building-the-game.md#experimental-shadow-renderer-on-linux).
 
 Choose **Renderer** on the main screen to switch between Vulkan and Shadow.
-**Side by side** opens both renderers for comparison. The stock render path
-setting applies to Vulkan. Shadow uses the selected GPU and internal resolution.
+**Side by side** opens both renderers for comparison on the selected GPU.
+**Render Path** and **Internal Resolution** control Vulkan in this mode.
+**Shadow Resolution** and **Dynamic Resolution** control the second window.
 A Shadow-only install offers Shadow and comparison. Basic uses stock rendering.
 
 Shadow shares the corresponding Normal save folder. The build installs its
@@ -75,6 +76,32 @@ inside a checkout. See [release pins](../../docs/building-the-launcher.md#releas
 The launcher verifies the game executable and update assets before Play.
 Vulkan defaults to FBO. FSI requires fragment shader interlock. Extras can read
 the saved in-game window mode and render scale. Explicit menu choices take priority.
+
+Selecting **Shadow** replaces **Render Path** with **Aspect Ratio**. The default
+is 16:9. Choose 16:10, 4:3, 21:9, 24:10, or **Auto** to match the launcher's
+display at launch. Auto uses 16:9 if the display size is unavailable or outside
+the supported range. Cycling past Auto opens the custom size editor. Use even
+dimensions from 640 to 2048 pixels wide and 480 to 1536 high. Click a saved
+custom size to edit it, or use the arrows to switch presets.
+
+These dimensions change the game's view at startup. Side by side and stock
+renderers ignore the saved Shadow aspect ratio.
+
+**Shadow Resolution** defaults to **Native**, independent of the stock multiplier
+and the render scale saved in Extras. At launch, Native fits the picture to the
+launcher's display in fullscreen or to the initial window in windowed mode.
+For example, a 1920×1200 screen gives 1920×1080 at 16:9 or 1920×1200 at 16:10.
+The comparison window starts at 1280×720. If display information is missing,
+Shadow uses the unscaled game dimensions. Resizing later scales the picture.
+
+Select **720p**, **1080p**, **1440p** or **2160p** for a fixed height. The next
+choice after 2160p is **Native**. Width follows the game's aspect ratio.
+Native limits the height to 360–2880 pixels to bound GPU memory use.
+
+**Dynamic Resolution** defaults to **Off**. Choose a minimum height to let
+Shadow lower the scene resolution under load while keeping the interface sharp.
+The selected resolution is the maximum. Scaling needs GPU timestamp support
+and a maximum above the minimum. Selecting 720p hides this row.
 
 Linux uses `$XDG_DATA_HOME` (normally `~/.local/share`), macOS uses Application
 Support, and Windows uses Documents. Default Linux and macOS save directories are

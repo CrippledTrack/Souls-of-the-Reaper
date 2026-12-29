@@ -46,6 +46,14 @@ pub async fn launch_game(
 ) -> Result<(), Message> {
     // A launch setting (Launch settings panel), not a menu choice.
     options.video_driver = settings.video_driver.trim().to_string();
+    if matches!(options.backend.as_str(), "shadow" | "compare") && options.shadow_height == 0 {
+        options.monitor = window.current_monitor().ok().flatten()
+            .or_else(|| window.primary_monitor().ok().flatten())
+            .and_then(|m| game::ShadowDisplay::new(
+                host.platform, &options.video_driver, options.backend == "compare",
+                (m.size().width, m.size().height), m.scale_factor(),
+            ));
+    }
     let build = {
         let builds = host.builds.lock().unwrap();
         match &options.build {

@@ -9,6 +9,7 @@
 
 import { IN_GAME } from './profiles.js';
 import { FPS } from './state.js';
+import { ASPECTS, HEIGHTS, dynamicFloors } from './shadow.js';
 
 /**
  * @typedef {object} RowDef
@@ -20,8 +21,8 @@ import { FPS } from './state.js';
  * @property {'remap' | 'profiles'} [nav] the view the row opens
  */
 
-/** @param {import('./types').Context} ctx */
-export function createMainView(ctx) {
+/** @param {import('./types').Context} ctx @param {() => void} editAspect */
+export function createMainView(ctx, editAspect) {
   const { state, caps, rules, t } = ctx;
   /** @param {string[]} labels */
   const opts = labels => labels.map((text, v) => ({ v, t: text }));
@@ -42,15 +43,29 @@ export function createMainView(ctx) {
     } else if (rules.winVk()) {
       rows.push({ key: 'backend', label: t('menu.renderer'), opts: opts(['D3D12', 'Vulkan']), tip: t('menu.renderer.tip') });
     }
-    if (rules.vk() && rules.shadowMode() !== 1)
+    if (rules.shadowMode() === 1) {
+      rows.push({ key: 'shadowAspect', label: t('menu.aspect'), tip: t('menu.aspect.tip'),
+        opts: [...Object.keys(ASPECTS).map(ratio => ({ v: ratio, t: ratio })),
+          { v: 'auto', t: t('value.auto') },
+          { v: 'custom', t: `${state.customWidth}×${state.customHeight}…` }] });
+    } else if (rules.vk())
       rows.push({ key: 'vkpath', label: t('menu.renderPath'), opts: opts(['FSI', 'FBO']), tip: t('menu.renderPath.vulkanTip') });
     else if (!rules.vk())
       rows.push({ key: 'path', label: t('menu.renderPath'), opts: opts(['ROV', 'RTV']), tip: t('menu.renderPath.tip') });
     rows.push({ key: 'fps', label: t('menu.frameRate'), tip: t('menu.frameRate.tip'), opts: opts(rules.fpsList().map(f => f + ' FPS')) });
     rows.push({ key: 'vsyncMode', label: t('menu.vsync'), tip: t('menu.vsync.tip') + (rules.shadowMode() ? ' ' + t('menu.vsync.shadow') : ''),
       opts: [{ v: -1, t: t('value.auto') }, { v: 1, t: t('value.on') }, { v: 0, t: t('value.off') }] });
-    rows.push({ key: 'res', label: t('menu.internalResolution'), opts: ingame.concat(opts(['1×', '2×', '3×'])),
-      tip: t('menu.internalResolution.tip') + (ext ? ' ' + t('menu.inGame.tip') : '') });
+    if (rules.shadowMode() !== 1)
+      rows.push({ key: 'res', label: t('menu.internalResolution'), opts: ingame.concat(opts(['1×', '2×', '3×'])),
+        tip: t('menu.internalResolution.tip') + (ext ? ' ' + t('menu.inGame.tip') : '') });
+    if (rules.shadowMode()) {
+      rows.push({ key: 'shadowResolution', label: t('menu.shadowResolution'), tip: t('menu.shadowResolution.tip'),
+        opts: [{ v: 0, t: t('value.native') }, ...HEIGHTS.map(v => ({ v, t: `${v}p` }))] });
+      const floors = dynamicFloors(state);
+      if (floors.length)
+        rows.push({ key: 'shadowMinHeight', label: t('menu.dynamicResolution'), tip: t('menu.dynamicResolution.tip'),
+          opts: [{ v: 0, t: t('value.off') }, ...floors.map(v => ({ v, t: t('value.minimum', { height: v }) }))] });
+    }
     rows.push({ key: 'display', label: t('menu.display'), opts: ingame.concat(opts([t('value.fullscreen'), t('value.windowed')])),
       tip: ext ? t('menu.inGame.tip') : t('menu.display.tip') });
     rows.push({ key: 'mouse', label: t('menu.mouse'), tip: t('menu.mouse.tip'), opts: opts([t('value.off'), t('value.on')]) });
@@ -90,6 +105,7 @@ export function createMainView(ctx) {
   function cycle(key, dir) {
     const d = /** @type {RowDef} */ (mainRows().find(r => r.key === key)), n = d.opts.length;
     const value = d.opts[(effIdx(d) + dir + n) % n].v;
+    if (key === 'shadowAspect' && value === 'custom') return editAspect();
     if (key === 'renderer') {
       state.linuxRenderer = Math.max(0, value);
       if (rules.winVk() && value <= 0) state.backend = value === -1 ? 0 : 1;

@@ -233,6 +233,167 @@ test('A Shadow-only host offers Shadow and comparison without a stock executable
   assert.equal(p.row('Renderer').value, 'Shadow');
 });
 
+test('Shadow restores the selected game shape without applying it to other renderers', async () => {
+  const dual = { ...BUILDS[1], shadowExecutable: '/shadow/diablo3' };
+  const p = tauriPage({ builds: [dual, BUILDS[0]] });
+  assert.equal(p.row('Aspect Ratio'), undefined);
+  p.next('Renderer');
+  assert.equal(p.row('Aspect Ratio').value, '16:9');
+  p.next('Aspect Ratio');
+  assert.equal(p.row('Aspect Ratio').value, '16:10');
+  p.next('Game Version');
+  assert.equal(p.row('Aspect Ratio'), undefined);
+  p.next('Game Version');
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  const { options, settings } = p.calls.find(c => c.command === 'launch_game').args;
+  assert.deepEqual([...options.shadowSize], [1280, 800]);
+  assert.equal(options.resScale, 0);
+  const restored = tauriPage({ builds: [dual], saved: settings.uiState });
+  assert.equal(restored.row('Aspect Ratio').value, '16:10');
+  for (const backend of ['compare', 'vulkan']) {
+    restored.next('Renderer');
+    assert.equal(restored.row('Aspect Ratio'), undefined);
+    restored.click(restored.doc.getElementById('playBtn'));
+    await tick();
+    const args = restored.calls.filter(c => c.command === 'launch_game').at(-1).args;
+    assert.equal(args.options.backend, backend);
+    assert.equal(args.options.shadowSize, undefined);
+    assert.equal(args.settings.uiState.shadowAspect, '16:10');
+  }
+});
+
+test('Shadow defaults to Native and keeps stock scale separate, including side by side', async () => {
+  const builds = [{ ...BUILDS[1], shadowExecutable: '/shadow/diablo3' }];
+  const p = tauriPage({ builds, saved: { res: 2 } });
+  assert.equal(p.row('Internal Resolution').value, '3×');
+  assert.equal(p.row('Shadow Resolution'), undefined);
+  p.next('Renderer');
+  assert.equal(p.row('Internal Resolution'), undefined);
+  assert.equal(p.row('Shadow Resolution').value, 'Native');
+  assert.equal(p.row('Dynamic Resolution').value, 'Off');
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  const first = p.calls.find(c => c.command === 'launch_game').args.options;
+  assert.equal(first.shadowHeight, 0);
+  assert.equal(first.shadowMinHeight, 0);
+  assert.equal(first.resScale, 0);
+  p.next('Shadow Resolution');
+  assert.equal(p.row('Shadow Resolution').value, '720p');
+  assert.equal(p.row('Dynamic Resolution'), undefined);
+  p.next('Shadow Resolution');
+  p.next('Dynamic Resolution');
+  assert.equal(p.row('Dynamic Resolution').value, '720p min');
+  p.next('Dynamic Resolution');
+  p.next('Renderer');
+  assert.equal(p.row('Internal Resolution').value, '3×');
+  assert.equal(p.row('Shadow Resolution').value, '1080p');
+  assert.equal(p.row('Dynamic Resolution').value, '900p min');
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  const { settings, options } = p.calls.filter(c => c.command === 'launch_game').at(-1).args;
+  assert.equal(options.backend, 'compare');
+  assert.equal(options.resScale, 3);
+  assert.equal(options.shadowHeight, 1080);
+  assert.equal(options.shadowMinHeight, 900);
+  const restored = tauriPage({ builds, saved: settings.uiState });
+  assert.equal(restored.row('Dynamic Resolution').value, '900p min');
+  restored.next('Renderer');
+  assert.equal(restored.row('Shadow Resolution'), undefined);
+  assert.equal(restored.row('Dynamic Resolution'), undefined);
+  restored.click(restored.doc.getElementById('playBtn'));
+  await tick();
+  const stock = restored.calls.find(c => c.command === 'launch_game').args.options;
+  assert.equal(stock.resScale, 3);
+  assert.equal(stock.shadowHeight, undefined);
+  assert.equal(stock.shadowMinHeight, undefined);
+});
+
+test('Shadow Resolution wraps between Native and 2160p without opening an editor', async () => {
+  const builds = [{ ...BUILDS[0], shadowExecutable: BUILDS[0].executable }];
+  const p = tauriPage({ builds, saved: { shadowAspect: 'custom', customWidth: 1440, customHeight: 960 } });
+  const resolution = () => p.row('Shadow Resolution');
+  assert.equal(resolution().value, 'Native');
+  for (const preset of [720, 1080, 1440, 2160]) {
+    p.next('Shadow Resolution');
+    assert.equal(resolution().value, preset + 'p');
+  }
+  p.next('Shadow Resolution');
+  assert.equal(resolution().value, 'Native');
+  p.click(resolution().row.querySelector('[data-a="l"]'));
+  assert.equal(resolution().value, '2160p');
+  p.click(resolution().row);
+  assert.equal(resolution().value, 'Native');
+  assert.equal(p.doc.querySelector('dialog[open]'), null);
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  const { settings, options } = p.calls.find(c => c.command === 'launch_game').args;
+  assert.equal(options.shadowHeight, 0);
+  assert.equal(settings.uiState.shadowResolution, 0);
+  assert.deepEqual([...options.shadowSize], [1440, 960]);
+});
+
+test('Shadow skips a saved dynamic minimum that is too high for the selected resolution', async () => {
+  const builds = [{ ...BUILDS[0], shadowExecutable: BUILDS[0].executable }];
+  const p = tauriPage({ builds, saved: { shadowResolution: 1080, shadowMinHeight: 1080 } });
+  assert.equal(p.row('Dynamic Resolution').value, 'Off');
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  assert.equal(p.calls.find(c => c.command === 'launch_game').args.options.shadowMinHeight, 0);
+});
+
+test('Auto uses the display at Play and rejects unavailable or invalid sizes', async () => {
+  const builds = [{ ...BUILDS[0], shadowExecutable: BUILDS[0].executable }];
+  const p = tauriPage({ builds, saved: { shadowAspect: 'auto' } });
+  assert.equal(p.row('Aspect Ratio').value, 'Auto');
+  for (const [width, height, expected] of [[0, 0, [1280, 720]], [2560, 1600, [1280, 800]],
+    [3440, 1440, [1720, 720]], [3840, 2160, [1280, 720]], [1200, 800, [1080, 720]]]) {
+    Object.defineProperty(p.dom.window, 'screen', { configurable: true, value: { width, height } });
+    p.click(p.doc.getElementById('playBtn'));
+    await tick();
+    const args = p.calls.filter(c => c.command === 'launch_game').at(-1).args;
+    assert.deepEqual([...args.options.shadowSize], expected);
+    assert.equal(args.settings.uiState.shadowAspect, 'auto');
+  }
+  for (const saved of [{ shadowAspect: 'invalid' }, { shadowAspect: 'custom', customWidth: 3000 }])
+    assert.equal(tauriPage({ builds, saved }).row('Aspect Ratio').value, '16:9');
+});
+
+test('Custom Shadow dimensions are editable and checked before Play', async () => {
+  const builds = [{ ...BUILDS[0], shadowExecutable: BUILDS[0].executable }];
+  const p = tauriPage({ builds });
+  const dialog = p.doc.querySelector('dialog');
+  // jsdom has no native dialog methods.
+  dialog.showModal = () => dialog.open = true;
+  dialog.close = () => dialog.open = false;
+  for (const ratio of ['16:10', '4:3', '21:9', '24:10', 'Auto']) {
+    p.next('Aspect Ratio');
+    assert.equal(p.row('Aspect Ratio').value, ratio);
+  }
+  p.next('Aspect Ratio');
+  assert.equal(dialog.open, true);
+  p.click(dialog.querySelector('[type=button]'));
+  assert.equal(p.row('Aspect Ratio').value, 'Auto');
+  p.next('Aspect Ratio');
+  const [width, height] = dialog.querySelectorAll('input');
+  const save = dialog.querySelector('[type=submit]');
+  for (const [w, h, disabled] of [[640, 479, true], [1279, 800, true], [2050, 800, true], [1440, 960, false]]) {
+    width.value = String(w);
+    height.value = String(h);
+    for (const input of [width, height]) input.dispatchEvent(new p.dom.window.Event('input', { bubbles: true }));
+    await tick();
+    assert.equal(save.disabled, disabled);
+  }
+  p.click(save);
+  assert.equal(dialog.open, false);
+  assert.equal(p.row('Aspect Ratio').value, '1440×960…');
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  const args = p.calls.find(c => c.command === 'launch_game').args;
+  assert.deepEqual([...args.options.shadowSize], [1440, 960]);
+  assert.equal(tauriPage({ builds, saved: args.settings.uiState }).row('Aspect Ratio').value, '1440×960…');
+});
+
 test('Only one tooltip opens, fits the viewport and dismisses with Escape', async () => {
   const { doc, row, dom } = tauriPage({ platform: 'windows' });
   const visible = () => doc.querySelectorAll('[role=tooltip].visible');

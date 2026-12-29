@@ -13,7 +13,7 @@ pub struct GameOptions {
     pub fps: u32,
     pub vsync: bool,
     pub mnk_mouse: bool,
-    /// 0 keeps the extras build's saved in-game scale.
+    /// Stock only. 0 keeps the extras build's saved in-game scale.
     pub res_scale: u32,
     /// None keeps the extras build's saved in-game window mode.
     pub fullscreen: Option<bool>,
@@ -28,6 +28,16 @@ pub struct GameOptions {
     /// Shadow can run alone or alongside Vulkan. Windows also supports D3D12.
     #[serde(default)]
     pub backend: String,
+    /// Unscaled game display, only used by the standalone Shadow renderer.
+    pub shadow_size: Option<[u32; 2]>,
+    /// 0 fits the initial display or window. Positive values select a preset.
+    #[serde(default)]
+    pub shadow_height: u32,
+    /// 0 disables dynamic resolution.
+    #[serde(default)]
+    pub shadow_min_height: u32,
+    #[serde(skip)]
+    pub monitor: Option<ShadowDisplay>,
     /// Linux display server, filled from the saved settings (the page does not send it).
     #[serde(default)]
     pub video_driver: String,
@@ -65,7 +75,9 @@ pub fn launch_arguments(
     options: &GameOptions,
     vulkan_device: i32,
 ) -> Result<Vec<String>, Message> {
-    if options.res_scale > 3 || (options.res_scale == 0 && !build.extras) {
+    let shadow = options.backend == "shadow";
+    let compare = options.backend == "compare";
+    if !shadow && (options.res_scale > 3 || (options.res_scale == 0 && !build.extras)) {
         return Err(msg!("err.option.resolution"));
     }
     if options.fullscreen.is_none() && !build.extras {
@@ -103,8 +115,6 @@ pub fn launch_arguments(
     } else {
         args.push("--title.entry=Default.xex".into());
     }
-    let shadow = options.backend == "shadow";
-    let compare = options.backend == "compare";
     if shadow || compare {
         if build.basic || build.shadow_executable.is_none() {
             return Err(msg!("err.option.renderer"));
@@ -113,8 +123,33 @@ pub fn launch_arguments(
             args.push(format!("--shadow.device={vulkan_device}"));
         }
     }
+    let mut shadow_view = [1280, 720];
     if shadow {
         args.extend(["--gpu.driver=null".into(), "--shadow.renderer_only=true".into()]);
+        if let Some([width, height]) = options.shadow_size {
+            // The display hook rounds and clamps, but the renderer uses the raw
+            // values. Reject mismatches before either one sees the dimensions.
+            if !(640..=2048).contains(&width) || !(480..=1536).contains(&height)
+                || width % 2 != 0 || height % 2 != 0
+            {
+                return Err(msg!("err.option.aspect"));
+            }
+            shadow_view = [width, height];
+            args.extend([
+                format!("--shadow.guest_width={width}"),
+                format!("--shadow.guest_height={height}"),
+                format!("--ui.window_width={width}"),
+                format!("--ui.window_height={height}"),
+            ]);
+            // RexGlue can constrain only its named window shapes. Shadow
+            // preserves the game's aspect even for a freely resizable window.
+            for (w, h) in [(4, 3), (5, 4), (3, 2), (16, 10), (16, 9), (21, 9), (32, 9)] {
+                if width * h == height * w {
+                    args.push(format!("--ui.aspect_ratio={w}:{h}"));
+                    break;
+                }
+            }
+        }
     } else if platform == Platform::Windows && !compare && options.backend != "vulkan" {
         if !["", "d3d12"].contains(&options.backend.as_str()) {
             return Err(msg!("err.option.renderer"));
@@ -151,15 +186,32 @@ pub fn launch_arguments(
         if !options.glyphs.is_empty() {
             args.push(format!("--pc.button_glyphs={}", options.glyphs));
         }
-        if scale == 0 {
+        if !shadow && scale == 0 {
             scale = saved_option(user, "render_scale", "pc-render-scale.txt", 3).unwrap_or(0);
         }
         if fullscreen.is_none() {
             fullscreen = saved_option(user, "window_mode", "pc-window-mode.txt", 2).map(|m| m == 2);
         }
     }
-    if scale > 0 && (shadow || compare) {
-        args.push(format!("--shadow.render_height={}", 720 * scale));
+    if shadow || compare {
+        // The secondary Shadow window always opens at 1280×720, even when
+        // the primary Vulkan window is fullscreen.
+        let height = match options.shadow_height {
+            0 => options.monitor.map_or(shadow_view[1], |monitor| {
+                monitor.native_height(shadow_view, shadow && fullscreen.unwrap_or(true))
+            }),
+            h @ (720 | 1080 | 1440 | 2160) => h,
+            _ => return Err(msg!("err.option.resolution")),
+        };
+        let floor = options.shadow_min_height;
+        if floor != 0 && !(720..=*SHADOW_HEIGHT_RANGE.end()).contains(&floor) {
+            return Err(msg!("err.option.renderHeight", min = 720, max = SHADOW_HEIGHT_RANGE.end()));
+        }
+        args.push(format!("--shadow.render_height={height}"));
+        if floor > 0 && floor < height {
+            args.push("--shadow.dynamic_resolution=true".into());
+            args.push(format!("--shadow.dynamic_min_height={floor}"));
+        }
     }
     if scale > 0 && !shadow {
         args.push(format!("--gpu.resolution_scale_x={scale}"));
@@ -250,6 +302,70 @@ mod tests {
     }
 
     #[test]
+    fn native_shadow_uses_the_window_without_the_saved_stock_scale() {
+        let dir = scratch("shadow aspect");
+        fs::write(dir.join("pc-settings.ini"), "render_scale=2\nwindow_mode=1").unwrap();
+        let mut host = build(false, true);
+        host.shadow_executable = Some(dir.join("shadow/diablo3"));
+        let mut opts = GameOptions {
+            backend: "shadow".into(), res_scale: 0, fullscreen: None,
+            monitor: Some(ShadowDisplay { size: (2560, 1600), window_scale: 1.0 }),
+            shadow_size: Some([1280, 800]), ..options()
+        };
+        for platform in [Platform::Linux, Platform::Windows, Platform::MacOs] {
+            let args = launch_arguments(platform, &host, &dir, &dir, &opts, -1).unwrap();
+            for flag in ["--shadow.guest_width=1280", "--shadow.guest_height=800",
+                         "--ui.window_width=1280", "--ui.window_height=800",
+                         "--ui.aspect_ratio=16:10", "--ui.fullscreen=false",
+                         "--shadow.render_height=800"] {
+                assert!(args.iter().any(|arg| arg == flag), "{flag}");
+            }
+        }
+        opts.res_scale = 3;
+        opts.fullscreen = Some(true);
+        opts.shadow_size = Some([1728, 720]);
+        let args = launch_arguments(Platform::Linux, &host, &dir, &dir, &opts, -1).unwrap();
+        assert!(args.contains(&"--shadow.guest_width=1728".into()));
+        assert!(args.contains(&"--shadow.render_height=1067".into()));
+        assert!(!args.iter().any(|s| s.starts_with("--ui.aspect_ratio=")));
+        for size in [[639, 720], [2050, 720], [1280, 478], [1280, 1538], [1281, 720], [1280, 801]] {
+            opts.shadow_size = Some(size);
+            assert!(launch_arguments(Platform::Linux, &host, &dir, &dir, &opts, -1).is_err());
+        }
+    }
+
+    #[test]
+    fn shadow_resolution_is_independent_of_stock_and_dynamic_needs_headroom() {
+        let dir = scratch("shadow height");
+        let mut host = build(false, false);
+        host.shadow_executable = Some(dir.join("shadow/diablo3"));
+        let mut opts = GameOptions {
+            backend: "shadow".into(), res_scale: 0,
+            monitor: Some(ShadowDisplay { size: (1920, 1200), window_scale: 1.0 }),
+            shadow_min_height: 720,
+            ..options()
+        };
+        let run = |o: &GameOptions| launch_arguments(Platform::Linux, &host, &dir, &dir, o, -1);
+        let args = run(&opts).unwrap();
+        for flag in ["--shadow.render_height=1080", "--shadow.dynamic_resolution=true",
+                     "--shadow.dynamic_min_height=720"] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag}");
+        }
+        assert!(!args.iter().any(|arg| arg.starts_with("--gpu.resolution")));
+        for height in [720, 1080, 1440, 2160] {
+            opts.shadow_height = height;
+            let args = run(&opts).unwrap();
+            assert!(args.contains(&format!("--shadow.render_height={height}")));
+            assert_eq!(args.iter().any(|arg| arg.starts_with("--shadow.dynamic")), height > 720);
+        }
+        for (height, floor) in [(359, 0), (987, 0), (2881, 0), (1440, 719), (0, 2881)] {
+            opts.shadow_height = height;
+            opts.shadow_min_height = floor;
+            assert!(run(&opts).is_err());
+        }
+    }
+
+    #[test]
     fn shadow_routes_the_executable_scale_and_device() {
         let dir = scratch("shadow args");
         fs::write(dir.join("pc-settings.ini"), "render_scale=2").unwrap();
@@ -260,14 +376,19 @@ mod tests {
         assert_eq!(opts.executable(&host).unwrap(), dir.join("shadow/diablo3"));
         let args = launch_arguments(Platform::Linux, &host, &dir, &dir, &opts, 2).unwrap();
         for flag in ["--shadow.renderer_only=true", "--gpu.driver=null", "--shadow.device=2",
-                     "--shadow.render_height=1440", "--pc.extra_features=true"] {
+                     "--shadow.render_height=720", "--pc.extra_features=true"] {
             assert!(args.contains(&flag.to_string()));
         }
         assert!(!args.iter().any(|s| s.starts_with("--gpu.vulkan.") || s.starts_with("--gpu.resolution")));
+        opts.shadow_size = Some([1280, 800]);
         opts.backend = "compare".into();
+        opts.monitor = Some(ShadowDisplay { size: (1920, 1080), window_scale: 1.0 });
+        let args = launch_arguments(Platform::Linux, &host, &dir, &dir, &opts, 2).unwrap();
+        assert!(args.contains(&"--shadow.render_height=720".into()));
+        opts.shadow_height = 1080;
         let args = launch_arguments(Platform::Linux, &host, &dir, &dir, &opts, 2).unwrap();
         for flag in ["--shadow.renderer=true", "--gpu.driver=vulkan", "--gpu.vulkan.device=2",
-                     "--shadow.device=2", "--shadow.render_height=1440", "--gpu.resolution_scale_x=2"] {
+                     "--shadow.device=2", "--shadow.render_height=1080", "--gpu.resolution_scale_x=2"] {
             assert!(args.contains(&flag.to_string()));
         }
         for platform in [Platform::Windows, Platform::MacOs] {
@@ -277,6 +398,12 @@ mod tests {
         }
         opts.backend = "vulkan".into();
         assert_eq!(opts.executable(&host).unwrap(), host.executable);
+        for backend in ["vulkan", "compare", "d3d12"] {
+            opts.backend = backend.into();
+            let args = launch_arguments(Platform::Windows, &host, &dir, &dir, &opts, -1).unwrap();
+            assert!(!args.iter().any(|s| s.starts_with("--shadow.guest_")
+                || s.starts_with("--ui.aspect_ratio=") || s.starts_with("--ui.window_")));
+        }
         host.shadow_executable = Some(host.executable.clone());
         assert!(opts.executable(&host).is_err());
     }

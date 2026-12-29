@@ -105,6 +105,14 @@ export interface UiState {
   backend: number;
   /** Linux renderer: 0 Vulkan, 1 Shadow, 2 side by side. */
   linuxRenderer: number;
+  /** Shadow-only. Keep the custom dimensions when a preset is selected. */
+  shadowAspect: string;
+  customWidth: number;
+  customHeight: number;
+  /** 0 for Native, otherwise a preset render height in pixels. */
+  shadowResolution: number;
+  /** Dynamic resolution floor, 0 for Off. */
+  shadowMinHeight: number;
   /** Selected Build id. */
   build: string | null;
 }
@@ -126,6 +134,9 @@ export interface LaunchConfig {
   rtp: string;
   fps: number;
   backend: string;
+  shadowSize?: [number, number];
+  shadowHeight?: number;
+  shadowMinHeight?: number;
   vsync: boolean;
   mnkMode: boolean;
   mnkMouse: boolean;

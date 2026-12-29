@@ -17,6 +17,10 @@ pub(crate) fn options() -> GameOptions {
         vk_path: "fsi".into(),
         glyphs: String::new(),
         backend: String::new(),
+        shadow_size: None,
+        shadow_height: 0,
+        shadow_min_height: 0,
+        monitor: None,
         video_driver: String::new(),
     }
 }
