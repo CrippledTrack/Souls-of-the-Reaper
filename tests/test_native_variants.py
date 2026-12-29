@@ -169,6 +169,19 @@ class NativeVariantTests(unittest.TestCase):
                 publish.assert_called_with(single, self.game, "update", False, "shadow")
                 self.assertIn("diablo3_shadow", run.call_args.args)
 
+    def test_linux_arm64_toolchain_and_build_paths(self):
+        args = argparse.Namespace(cmake="cmake", sdk_prefix=self.root)
+        with patch.object(sys, "platform", "linux"), patch.object(basic, "NATIVE_PLATFORM", "linux-arm64"):
+            build = basic.native_build_dir(True)
+            commands = []
+            basic.configure_pair(args, lambda *cmd: commands.append(cmd), self.project, build)
+            self.assertEqual(basic.build_dir(False).name, "linux-arm64-basic-016")
+            self.assertEqual(build.name, "linux-arm64-native-shared-016")
+            self.assertIn("-DCMAKE_CXX_FLAGS=-march=armv8-a", commands[0])
+            self.assertIn("-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld", commands[0])
+            with patch.object(basic, "lock", return_value={"architecture": "x86-64-v2"}):
+                self.assertEqual(basic.build_identity()["architecture"], "armv8-a")
+
     def test_apple_silicon_native_toolchain(self):
         args = argparse.Namespace(cmake="cmake", sdk_prefix=self.root)
         with patch.object(basic.sys, "platform", "darwin"), patch.object(basic, "NATIVE_PLATFORM", "macos-arm64"):

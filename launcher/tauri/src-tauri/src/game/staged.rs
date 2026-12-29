@@ -50,11 +50,7 @@ pub fn prefer_staged(
     settings: &Settings,
     defaults: &Defaults,
 ) {
-    let arch = match platform {
-        Platform::Linux => "linux-x64",
-        Platform::MacOs => platform.build_prefix(),
-        Platform::Windows => "windows-x64",
-    };
+    let arch = platform.bin_folder();
     let (base, update_game) = game_folders(settings, defaults);
     for (update, game, title) in [(false, base, "base"), (true, update_game, "update")] {
         let root = game.join("bin").join(arch);
@@ -132,7 +128,7 @@ mod tests {
     fn custom_game_folder_supports_combined_basic_shadow_and_development() {
         let root = scratch("staging");
         let game = root.join("Moved Game");
-        let bin = game.join("bin/linux-x64");
+        let bin = game.join("bin").join(Platform::Linux.bin_folder());
         fs::create_dir_all(bin.join("development")).unwrap();
         fs::create_dir_all(bin.join("xenosrecomp")).unwrap();
         for file in [

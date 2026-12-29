@@ -1,10 +1,10 @@
 """RexGlue 0.16.0 builds with project patches isolated from the upstream checkout."""
 import hashlib
 import json
-import platform
 import sys
 from pathlib import Path
 
+import game_bin
 import isolated_patches
 import sdk_patches
 import shader_converter
@@ -15,10 +15,12 @@ PROJECT = ROOT / "port/basic"
 SUBMODULE = "third_party/rexglue-sdk"
 SOURCE = ROOT / SUBMODULE
 PREFIX = ROOT / "tools/rex016-install"
-NATIVE_PLATFORM = (f"macos-{platform.machine()}" if sys.platform == "darwin"
-                   else "win" if sys.platform == "win32" else "linux")
+# Keep the existing x64 build directories. ARM64 trees must never reuse their objects.
+HOST_DIR = game_bin.platform_dir()
+NATIVE_PLATFORM = {"linux-x64": "linux", "windows-x64": "win"}.get(HOST_DIR, HOST_DIR)
+ARM_BASELINES = {"macos-arm64": "apple-m1", "linux-arm64": "armv8-a"}
 NATIVE_BUILD = ROOT / f"port/out/build/{NATIVE_PLATFORM}-native-016"
-SHARED_BUILD = ROOT / "port/out/build/linux-shared-016"
+SHARED_BUILD = ROOT / f"port/out/build/{NATIVE_PLATFORM}-shared-016"
 SDK_BUILD = ROOT / "port/out/sdk-016-patched"
 PATCH_DIR = ROOT / "patches/rexglue-016"
 
@@ -31,10 +33,15 @@ def prepare_sdk(source, pinned, run):
     isolated_patches.prepare(ROOT, SUBMODULE, source, pinned, run, tags=True)
 
 
+def cpu_flag(arch=None):
+    arch = arch or ARM_BASELINES.get(NATIVE_PLATFORM, "x86-64-v2")
+    return f"-mcpu={arch}" if arch == "apple-m1" else f"-march={arch}"
+
+
 def build_identity():
     pinned = isolated_patches.identity(lock(), PATCH_DIR)
-    if NATIVE_PLATFORM == "macos-arm64":
-        pinned["architecture"] = "apple-m1"
+    if NATIVE_PLATFORM in ARM_BASELINES:
+        pinned["architecture"] = ARM_BASELINES[NATIVE_PLATFORM]
     return pinned
 
 
@@ -88,7 +95,7 @@ def build_sdk(args, cmake, run):
         from build_windows import restore_symlinks
         restore_symlinks(source, args.sdk_source)
     build = workspace / "build"
-    cpu = "-mcpu=apple-m1" if pinned["architecture"] == "apple-m1" else f"-march={pinned['architecture']}"
+    cpu = cpu_flag(pinned["architecture"])
     cc, cxx = ("/usr/bin/clang", "/usr/bin/clang++") if sys.platform == "darwin" else ("clang", "clang++")
     run(cmake, "-S", source, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cxx}",
@@ -179,11 +186,9 @@ def write_native_manifest(game, update_game, force=False):
 
 
 def configure_pair(args, run, source, build, *flags):
-    toolchain = ["-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_CXX_FLAGS=-march=x86-64-v2"]
-    if sys.platform == "darwin":
-        cpu = "-mcpu=apple-m1" if NATIVE_PLATFORM == "macos-arm64" else "-march=x86-64-v2"
-        toolchain = ["-DCMAKE_CXX_COMPILER=/usr/bin/clang++", f"-DCMAKE_CXX_FLAGS={cpu}"]
-    elif sys.platform == "linux":
+    compiler = "/usr/bin/clang++" if sys.platform == "darwin" else "clang++"
+    toolchain = [f"-DCMAKE_CXX_COMPILER={compiler}", f"-DCMAKE_CXX_FLAGS={cpu_flag()}"]
+    if sys.platform == "linux":
         toolchain.append("-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld")
     run(args.cmake, "-S", source, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo", *toolchain,
@@ -194,7 +199,6 @@ def configure_pair(args, run, source, build, *flags):
 
 def build_single(args, run, game, update, plain):
     """Build one SDK 0.16 title directly, without the legacy platform wrappers."""
-    import game_bin
     title = "update" if update else "base"
     xex = update_layout(game)[2] if update else game / "Default.xex"
     expected = USA_UPDATE_SHA256 if update else DISC_SHA256

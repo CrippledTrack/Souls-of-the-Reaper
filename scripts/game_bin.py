@@ -19,10 +19,16 @@ def converter_files():
     return ("XenosRecomp", "libdxcompiler.so", "libdxil.so", "shader_common.h")
 
 
+def platform_dir():
+    if sys.platform == "darwin":
+        return f"macos-{platform.machine()}"
+    if sys.platform == "win32":
+        return "windows-x64"
+    return "linux-arm64" if platform.machine().lower() in ("aarch64", "arm64") else "linux-x64"
+
+
 def bin_dir(game):
-    arch = (f"macos-{platform.machine()}" if sys.platform == "darwin" else
-            "windows-x64" if sys.platform == "win32" else "linux-x64")
-    folder = game / "bin" / arch
+    folder = game / "bin" / platform_dir()
     if os.environ.get("SOTR_BUILD_CHANNEL") == "development":
         folder /= "development"
     return folder

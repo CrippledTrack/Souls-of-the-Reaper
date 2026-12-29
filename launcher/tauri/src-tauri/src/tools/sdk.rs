@@ -77,8 +77,10 @@ pub fn sdk_status(platform: Platform, repo: &Path) -> Sdk {
     let valid = lock.is_object() && hashes.is_some();
     if valid {
         lock["patches"] = hashes.unwrap_or_default();
-        if platform.build_prefix() == "macos-arm64" {
-            lock["architecture"] = serde_json::json!("apple-m1");
+        match platform.build_prefix() {
+            "macos-arm64" => lock["architecture"] = serde_json::json!("apple-m1"),
+            "linux-arm64" => lock["architecture"] = serde_json::json!("armv8-a"),
+            _ => {}
         }
     }
     let text = |key: &str| lock[key].as_str().unwrap_or_default().to_string();
@@ -126,7 +128,14 @@ mod tests {
         fs::write(&patch, "abc").unwrap();
         fs::write(
             repo.join("tools/rex016-install/.sotr-sdk.json"),
-            r#"{"repository":"https://example.test/sdk.git","commit":"abc123","patches":{"test.patch":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}"#,
+            {
+                let mut stamp = serde_json::json!({"repository":"https://example.test/sdk.git","commit":"abc123",
+                    "patches":{"test.patch":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}});
+                if cfg!(target_arch = "aarch64") {
+                    stamp["architecture"] = serde_json::json!("armv8-a");
+                }
+                stamp.to_string()
+            },
         )
         .unwrap();
         assert!(sdk_status(Platform::Linux, &repo).installed);

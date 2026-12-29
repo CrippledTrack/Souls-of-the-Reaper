@@ -24,6 +24,25 @@ class RexGlueBasicTests(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.game = self.root / "USA disc"
 
+    def test_linux_arm64_converter_supplies_dxc_in_the_isolated_copy_only(self):
+        libs = self.root / "dxc"
+        libs.mkdir()
+        source = self.root / "workspace/source"
+        target = source / "thirdparty/dxc-bin/lib/arm64"
+        with patch("platform.system", return_value="Linux"), patch.dict(os.environ, SOTR_DXC_LIB_DIR=str(libs)):
+            with patch("platform.machine", return_value="x86_64"):
+                shader_converter.stage_linux_arm64_dxc(source)
+                self.assertFalse(target.exists())
+            with patch("platform.machine", return_value="aarch64"):
+                (libs / "libdxcompiler.so").write_bytes(b"compiler")
+                with self.assertRaisesRegex(ValueError, "SOTR_DXC_LIB_DIR"):
+                    shader_converter.stage_linux_arm64_dxc(source)
+                self.assertFalse(target.exists())
+                (libs / "libdxil.so").write_bytes(b"dxil")
+                shader_converter.stage_linux_arm64_dxc(source)
+                self.assertEqual((target / "libdxil.so").read_bytes(), b"dxil")
+                self.assertEqual((target / "libdxcompiler.so").read_bytes(), b"compiler")
+
     def test_archive_and_launcher_pin_matches_submodule(self):
         if not (basic.ROOT / ".git").exists():
             self.skipTest("Source archive")
@@ -255,8 +274,8 @@ class RexGlueBasicTests(unittest.TestCase):
 
     def test_linux_launch_defaults_to_stock_host_and_separate_saves(self):
         for flags, folder, saves in [
-            ([], "linux-basic-016/normal", "souls-of-the-reaper-normal-016"),
-            (["--basic"], "linux-basic-016", "souls-of-the-reaper-basic-016"),
+            ([], f"{basic.NATIVE_PLATFORM}-basic-016/normal", "souls-of-the-reaper-normal-016"),
+            (["--basic"], f"{basic.NATIVE_PLATFORM}-basic-016", "souls-of-the-reaper-basic-016"),
             (["--legacy-sdk"], "linux-amd64-relwithdebinfo", "souls-of-the-reaper"),
         ]:
             with self.subTest(flags=flags), patch.object(sys, "argv", ["run_linux.py", "--game-dir", str(self.game), *flags]), \

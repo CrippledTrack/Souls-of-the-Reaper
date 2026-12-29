@@ -1,5 +1,6 @@
 """Build Shadow's optional XenosRecomp dependency in an isolated workspace."""
 import json
+import os
 import pathlib
 import platform
 import shutil
@@ -27,6 +28,28 @@ def lock():
 
 def _wanted():
     return {**isolated_patches.identity(lock(), PATCH_DIR), "cmake": CMAKE_OPTIONS}
+
+
+def stage_linux_arm64_dxc(source):
+    """Supply the Linux libraries missing from the pinned ARM64 dxc-bin tree."""
+    if platform.system() != "Linux" or platform.machine().lower() not in ("aarch64", "arm64"):
+        return
+    target = source / "thirdparty/dxc-bin/lib/arm64"
+    libraries = ("libdxcompiler.so", "libdxil.so")
+    override = os.environ.get("SOTR_DXC_LIB_DIR")
+    candidates = [pathlib.Path(override)] if override else [
+        target, pathlib.Path("/usr/lib/aarch64-linux-gnu"), pathlib.Path("/usr/lib"),
+        pathlib.Path("/usr/local/lib"), pathlib.Path("/usr/lib64"),
+    ]
+    for folder in candidates:
+        if all((folder / name).is_file() for name in libraries):
+            if folder != target:
+                target.mkdir(parents=True, exist_ok=True)
+                for name in libraries:
+                    shutil.copy2(folder / name, target / name)
+            return
+    raise ValueError("Linux ARM64 Shadow needs SPIR-V capable DXC. Install directx-shader-compiler "
+                     "or set SOTR_DXC_LIB_DIR to the folder containing libdxcompiler.so and libdxil.so.")
 
 
 def files(workspace=WORKSPACE):
@@ -60,6 +83,7 @@ def build(cmake, jobs, run):
     wanted = _wanted()
     isolated_patches.prepare(ROOT, SUBMODULE, SOURCE, wanted, run)
     source = isolated_patches.stage(SOURCE, WORKSPACE, PATCH_DIR, wanted["patches"])
+    stage_linux_arm64_dxc(source)
     build_dir = WORKSPACE / "build"
     (build_dir / STAMP).unlink(missing_ok=True)
     # clang-cl on Windows (the configuration the fork has been built with there).

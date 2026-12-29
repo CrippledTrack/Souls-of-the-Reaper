@@ -103,7 +103,10 @@ restores missing files even when Ninja skips linking. Code generation alone
 and asset-free probes skip installation. Keep `port/out/build/` for incremental
 compilation. The installed game can run independently of that directory.
 
-| Linux build | Normal and Extras executable in `game/bin/linux-x64/` |
+Linux x86-64 uses `game/bin/linux-x64/`. Linux ARM64 uses `game/bin/linux-arm64/`.
+The examples below show x86-64 paths. Both architectures use the same filenames.
+
+| Linux build | Normal and Extras executable |
 | --- | --- |
 | Single title | `diablo3-base` or `diablo3-update` |
 | `--shared-guest` | `diablo3-base-shared` or `diablo3-update-shared` |
@@ -432,12 +435,27 @@ Guest cache drives are temporary.
 
 ### Requirements
 
-- Linux x86-64, Python 3
+- Linux x86-64 or ARM64 (experimental), Python 3
 - Clang 20+, CMake 3.25+, Ninja, Git
 - The SDK's development packages (SDL/Vulkan/X11/Wayland-related; see the SDK repository for your distribution)
 - A Vulkan driver
 
-Use `--cmake /path/to/cmake` if CMake is not on `PATH`. The CPU baseline is x86-64-v2.
+Use `--cmake /path/to/cmake` if CMake is not on `PATH`. The CPU baselines are x86-64-v2 and ARMv8-A.
+
+#### Linux ARM64
+
+Use a native AArch64 Python and Clang with the 0.16 SDK. The same build and
+run commands apply. The launcher and run script look under `game/bin/linux-arm64/`
+and use build trees starting with `linux-arm64-`. Keep separate checkouts
+for ARM64 and x86-64 if you build on both machines. Each checkout contains
+its own SDK installation and CMake caches.
+
+For Shadow, the pinned converter lacks Linux ARM64 DXC binaries. Install a
+native DXC with SPIR-V support (on Arch Linux ARM, `directx-shader-compiler`).
+For a custom install, set `SOTR_DXC_LIB_DIR` to the folder containing both
+`libdxcompiler.so` and `libdxil.so`. The build copies the libraries into the
+isolated converter workspace and stages them beside XenosRecomp. Basic,
+Normal and Extras builds without Shadow skip DXC.
 
 Run `python3 scripts/build_client.py --print-sdk-status` to check the default
 SDK install. Add `--shadow` to include XenosRecomp or `--legacy-sdk` to

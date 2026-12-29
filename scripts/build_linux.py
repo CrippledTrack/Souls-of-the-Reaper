@@ -151,9 +151,10 @@ def main():
         # LLVM's linker links the game in a fraction of a second where GNU ld needs about
         # five; always passed, so a build folder follows the linker being (un)installed.
         linker = "-fuse-ld=lld" if shutil.which("ld.lld") else ""
+        cpu = "-march=x86-64-v2" if args.legacy_sdk else rexglue_basic.cpu_flag()
         run(cmake, "-S", source, "-B", build, "-G", "Ninja",
             "-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DCMAKE_CXX_COMPILER=clang++",
-            "-DCMAKE_CXX_FLAGS=-march=x86-64-v2", f"-DCMAKE_PREFIX_PATH={args.sdk_prefix}",
+            f"-DCMAKE_CXX_FLAGS={cpu}", f"-DCMAKE_PREFIX_PATH={args.sdk_prefix}",
             f"-DCMAKE_EXE_LINKER_FLAGS={linker}", *feature_options)
         target = ["--target", "diablo3_pc" if args.extra_features else "diablo3"] if not args.legacy_sdk else []
         if args.shadow:

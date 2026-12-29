@@ -182,8 +182,9 @@ mod tests {
         let base = std::env::temp_dir().join(format!("sotr-host-trees-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (stable, dev) = (base.join("stable"), base.join("dev"));
-        fake_build(&stable, "linux-basic-update-016/normal");
-        fake_build(&dev, "linux-basic-update-016/normal");
+        let normal = format!("{}-basic-update-016/normal", Platform::Linux.build_prefix());
+        fake_build(&stable, &normal);
+        fake_build(&dev, &normal);
         fake_build(&dev, "linux-amd64-update-experimental-relwithdebinfo"); // retired profile: not listed
         let sources = Sources {
             stable: Tree { root: stable.clone(), commit: "a".into() },

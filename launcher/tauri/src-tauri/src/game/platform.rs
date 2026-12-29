@@ -31,9 +31,18 @@ impl Platform {
     pub(crate) fn build_prefix(self) -> &'static str {
         match self {
             Platform::Windows => "win",
+            Platform::Linux if cfg!(target_arch = "aarch64") => "linux-arm64",
             Platform::Linux => "linux",
             Platform::MacOs if cfg!(target_arch = "x86_64") => "macos-x86_64",
             Platform::MacOs => "macos-arm64",
+        }
+    }
+    /// Folder under game/bin, matching scripts/game_bin.py.
+    pub(crate) fn bin_folder(self) -> &'static str {
+        match self.build_prefix() {
+            "linux" => "linux-x64",
+            "win" => "windows-x64",
+            folder => folder,
         }
     }
     pub(crate) fn executable(self) -> &'static str {

@@ -31,6 +31,8 @@ game folder refreshes the list. Development builds have their own
 | Both titles, Basic | `diablo3-basic` |
 | Both titles, Shadow | `diablo3-shadow` |
 
+Linux ARM64 builds use `game/bin/linux-arm64/` with the same filenames.
+See [ARM64 prerequisites](../../docs/building-the-game.md#linux-arm64) for Shadow.
 Windows uses the same filenames with `.exe` under `game/bin/windows-x64/`.
 macOS uses `game/bin/macos-arm64/` or `game/bin/macos-x86_64/`. Keep the
 staged Vulkan loader and MoltenVK files with the macOS game.

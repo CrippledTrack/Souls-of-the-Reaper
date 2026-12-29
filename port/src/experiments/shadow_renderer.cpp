@@ -506,21 +506,30 @@ class Renderer {
     std::vector<const char *> extensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     // A device that is not fully conformant (MoltenVK on macOS) says so with this extension,
     // which must then be enabled; its features tell what is missing.
+    constexpr const char *portability_subset = "VK_KHR_portability_subset";
+#ifdef VK_KHR_portability_subset
     VkPhysicalDevicePortabilitySubsetFeaturesKHR subset{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR};
+#endif
     uint32_t extension_count = 0;
     ifn.vkEnumerateDeviceExtensionProperties(physical_device_, nullptr, &extension_count, nullptr);
     std::vector<VkExtensionProperties> available(extension_count);
     ifn.vkEnumerateDeviceExtensionProperties(physical_device_, nullptr, &extension_count,
                                              available.data());
     for (const VkExtensionProperties &extension : available) {
-      if (std::strcmp(extension.extensionName, VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME) != 0)
+      if (std::strcmp(extension.extensionName, portability_subset) != 0)
         continue;
+      extensions.push_back(portability_subset);
+#ifdef VK_KHR_portability_subset
       VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &subset};
       ifn.vkGetPhysicalDeviceFeatures2(physical_device_, &query);
       triangle_fans_ = subset.triangleFans;
-      extensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
       f13.pNext = &subset;
+#else
+      // Some Vulkan headers omit the provisional feature struct. A subset
+      // device still requires the extension, but we cannot enable triangle fans.
+      triangle_fans_ = false;
+#endif
       break;
     }
     VkDeviceCreateInfo device_info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2};

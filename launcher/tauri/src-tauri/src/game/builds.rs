@@ -381,17 +381,18 @@ mod tests {
     fn only_discovers_016_hosts_and_keeps_basic_separate() {
         let root = scratch("discover016");
         let out = root.join("port/out/build");
-        for name in ["linux-amd64-relwithdebinfo", "linux-basic-update-015",
-                     "linux-basic-016", "linux-basic-016/normal",
-                     "linux-basic-update-016/normal"] {
-            fs::create_dir_all(out.join(name)).unwrap();
+        let prefix = Platform::Linux.build_prefix();
+        for suffix in ["amd64-relwithdebinfo", "basic-update-015",
+                       "basic-016", "basic-016/normal", "basic-update-016/normal"] {
+            let name = format!("{prefix}-{suffix}");
+            fs::create_dir_all(out.join(&name)).unwrap();
             fs::write(out.join(name).join("diablo3"), "").unwrap();
         }
         fs::write(root.join("port/CMakeLists.txt"), "").unwrap();
         let builds = discover_builds(Platform::Linux, &root, &[root.clone()], &[]);
         assert_eq!(builds.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
             ["base", "extras", "base-plain", "update", "update-extras"]);
-        assert!(builds[2].executable.ends_with("linux-basic-016/diablo3"));
+        assert!(builds[2].executable.ends_with(format!("{prefix}-basic-016/diablo3")));
         assert!(builds[1].glyphs);
     }
 
@@ -399,7 +400,7 @@ mod tests {
     fn native_hosts_offer_both_titles_without_duplicate_modes() {
         let root = scratch("native016");
         let out = root.join("port/out/build");
-        let native = out.join("linux-native-shared-016");
+        let native = out.join(format!("{}-native-shared-016", Platform::Linux.build_prefix()));
         fs::create_dir_all(native.join("normal")).unwrap();
         fs::write(native.join("diablo3"), "").unwrap();
         fs::write(native.join("normal/diablo3"), "").unwrap();
@@ -408,7 +409,7 @@ mod tests {
         let builds = discover();
         assert_eq!(builds.len(), 6);
         assert!(builds.iter().all(|b| b.executable.starts_with(&native)));
-        let single = out.join("linux-basic-update-016/normal/diablo3");
+        let single = out.join(format!("{}-basic-update-016/normal/diablo3", Platform::Linux.build_prefix()));
         fs::create_dir_all(single.parent().unwrap()).unwrap();
         fs::write(&single, "").unwrap();
         fs::File::open(native.join("normal/diablo3")).unwrap()
@@ -459,7 +460,7 @@ mod tests {
     #[test]
     fn shadow_hosts_require_staged_files_and_share_version_entries() {
         let root = scratch("shadow016");
-        let native = root.join("port/out/build/linux-native-shared-016");
+        let native = root.join(format!("port/out/build/{}-native-shared-016", Platform::Linux.build_prefix()));
         let shadow = native.join("shadow");
         let converter = shadow.join("xenosrecomp");
         fs::create_dir_all(&converter).unwrap();
@@ -473,7 +474,7 @@ mod tests {
         let builds = discover();
         assert_eq!(builds.len(), 4);
         assert!(builds.iter().all(|b| b.shadow_executable.as_ref() == Some(&b.executable)));
-        let single = root.join("port/out/build/linux-basic-update-016/shadow");
+        let single = root.join(format!("port/out/build/{}-basic-update-016/shadow", Platform::Linux.build_prefix()));
         fs::create_dir_all(&single).unwrap();
         fs::write(single.join("diablo3"), "").unwrap();
         fs::create_dir_all(single.join("xenosrecomp")).unwrap();

@@ -27,6 +27,18 @@ class GameBinTests(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_linux_arm64_staging_does_not_replace_or_select_x64(self):
+        with patch("platform.machine", return_value="x86_64"):
+            game_bin.stage(self.host, self.game, "native", True, "basic")
+            x64 = game_bin.find(self.game, False, "basic")
+        with patch("platform.machine", return_value="aarch64"):
+            self.assertIsNone(game_bin.find(self.game, False, "basic"))
+            game_bin.stage(self.host, self.game, "native", True, "basic")
+            arm = game_bin.find(self.game, True, "basic")
+            self.assertEqual(arm, self.game / "bin/linux-arm64/diablo3-basic")
+        self.assertTrue(x64.is_file())
+        self.assertNotEqual(x64, arm)
+
     def test_windows_and_mac_shadow_runtime(self):
         for system, arch, exe, runtime, tools in [
             ("win32", "windows-x64", "diablo3-shadow.exe", "rexapp.dll",
@@ -54,7 +66,7 @@ class GameBinTests(unittest.TestCase):
         game_bin.stage(self.host, self.game, "native", True, "normal")
         shutil.rmtree(self.host)
         game = self.game.rename(self.root / "Moved Game")
-        folder = game / "bin/linux-x64"
+        folder = game_bin.bin_dir(game)
         self.assertFalse((folder / "CMakeCache.txt").exists())
         args = argparse.Namespace(game_dir=game, state_dir=self.root / "saves", probe=False,
                                   render_smoke=False, basic=False, plain=False, title_update=None)
