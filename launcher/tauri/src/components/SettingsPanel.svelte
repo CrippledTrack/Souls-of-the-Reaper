@@ -45,14 +45,27 @@
     }
     driver = ctx.settings.videoDriver ?? '';
     opened = true;
-    panel.scrollTop = 0;
+    queueMicrotask(() => { if (panel) panel.scrollTop = 0; });
   }
 
   async function save() {
     const settings = { ...ctx.settings, videoDriver: driver, uiState: uiState(ctx.state, ctx.rules) };
     for (const key of fields) {
       const value = field(key).value.trim();
-      settings[key] = key === 'vulkanDevice' ? (value === '' ? -1 : Number(value)) : value;
+      if (key === 'vulkanDevice') {
+        if (value === '') {
+          settings[key] = -1;
+        } else {
+          const n = Number(value);
+          if (!Number.isInteger(n) || n < 0 || n > 32) {
+            field(key).focus();
+            return;
+          }
+          settings[key] = n;
+        }
+      } else {
+        settings[key] = value;
+      }
     }
     try {
       const found = await ctx.host.invoke('save_settings', { settings });

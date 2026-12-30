@@ -17,6 +17,9 @@
 #include "pc_features.h"
 #include "pc_features_logic.h"
 #include "pc_startup.h"
+#ifdef SOULS_SHADOW
+#include "experiments/shadow_renderer.h"
+#endif
 #include <rex/gpu/graphics_system.h>
 #include <rex/hid/input_system.h>
 #include <rex/path_settings.h>
@@ -51,7 +54,7 @@ REX_IMPORT(__imp__D3_resource_lookup_pair, LookupPair, u32(u32));
 namespace {
 constexpr uint32_t kRenderOption = 100;
 constexpr uint32_t kWindowOption = 101;
-bool window_save_failed = false;
+std::atomic<bool> window_save_failed{false};
 constexpr std::string_view kWindowKey = "D3PC:WindowMode";
 constexpr std::string_view kWindowTooltipKey = "D3PC:WindowModeTooltip";
 // Version-specific guest addresses and structure offsets come from the
@@ -304,7 +307,11 @@ D3_HOOK(version_format_call) {
 // The Shadow renderer draws at its own resolution (--shadow_render_height), so the
 // render-scale option would do nothing there: it is left out of the menu.
 bool ShadowRendererActive() {
+#ifdef SOULS_SHADOW
+  return d3::shadow::HasTakenOver();
+#else
   return false;
+#endif
 }
 
 // Both modes always run the game's menu builder before adding rows.
@@ -379,11 +386,19 @@ REX_DETOUR(D3_selector_row_label, void,
   const auto node = stack.Push<std::array<u8, 32>>().GetGuestAddress();
   FindChild(ctx, base, node, row, D3_ADDRESS(selector_text));
   const auto label = ResolveLabel(ctx, base, node);
-  const auto setter = REX_LOAD_U32(REX_LOAD_U32(label) + D3_LAYOUT(label_setter_vtable_slot));
+  if (!label)
+    return;
+  const auto vtable = REX_LOAD_U32(label);
+  if (!vtable)
+    return;
+  const auto setter = REX_LOAD_U32(vtable + D3_LAYOUT(label_setter_vtable_slot));
+  const auto fn = rex::ppc::ResolveFunction(setter);
+  if (!fn)
+    return;
   const std::string text = render ? std::to_string(index + 1) + "x"
       : std::string(d3::features::WindowModeLabel(index + 1));
   const auto string = stack.PushString(text).GetGuestAddress();
-  rex::ppc::Call<void>(ctx, base, *rex::ppc::ResolveFunction(setter), label, string, 0u);
+  rex::ppc::Call<void>(ctx, base, *fn, label, string, 0u);
 }
 
 static bool ChangeCustomSelector(PPCContext &ctx, uint8_t *base, uint32_t selector) {
@@ -486,6 +501,7 @@ GlyphTexture glyph_textures[] = {
     {"2DUIFontIcons_XBOX", "2DUIFontIcons_PS3"},
     {"2DUIConsoleController_XBOX", "2DUIConsoleController_PS3"},
 };
+std::atomic<bool> glyph_learning{false};
 std::atomic<bool> glyph_learned{false};
 std::atomic<bool> glyph_shared{false};
 std::atomic<bool> glyph_update_requested{false};
@@ -567,23 +583,33 @@ void LearnGlyphIds(PPCContext &ctx, uint8_t *base, uint32_t type,
                    uint32_t name_address, uint32_t font_id) {
   if (type != kGlyphTextureType || ConfiguredGlyphStyle() == GlyphStyle::kXbox ||
       glyph_learned.load(std::memory_order_acquire) || !Active(base) ||
-      ReadText(base, name_address, 40) != kGlyphTrigger)
+      ReadText(base, name_address, 40) != kGlyphTrigger ||
+      glyph_learning.exchange(true, std::memory_order_acq_rel))
     return;
+  std::array<std::pair<uint32_t, uint32_t>, std::size(glyph_textures)> resolved{};
   bool font_ok = false;
-  for (auto &texture : glyph_textures) {
-    texture.xbox_id = texture.xbox_name == kGlyphTrigger
-                          ? font_id
-                          : LookupIdByName(ctx, base, type, texture.xbox_name);
-    texture.playstation_id =
+  for (size_t i = 0; i < std::size(glyph_textures); ++i) {
+    const auto &texture = glyph_textures[i];
+    const uint32_t xbox_id = texture.xbox_name == kGlyphTrigger
+                                 ? font_id
+                                 : LookupIdByName(ctx, base, type, texture.xbox_name);
+    const uint32_t playstation_id =
         LookupIdByName(ctx, base, type, texture.playstation_name);
-    const bool found = texture.xbox_id && texture.playstation_id &&
-                       texture.xbox_id != texture.playstation_id;
+    const bool found = xbox_id && playstation_id && xbox_id != playstation_id;
     if (texture.xbox_name == kGlyphTrigger)
       font_ok = found;
-    if (!found) {
-      texture.xbox_id = 0;
+    if (found) {
+      resolved[i] = {xbox_id, playstation_id};
+    } else {
       REXLOG_WARN("PC button glyphs: {} or {} not found; keeping Xbox art",
                   texture.xbox_name, texture.playstation_name);
+    }
+  }
+  {
+    const std::lock_guard lock(glyph_mutex);
+    for (size_t i = 0; i < std::size(glyph_textures); ++i) {
+      glyph_textures[i].xbox_id = resolved[i].first;
+      glyph_textures[i].playstation_id = resolved[i].second;
     }
   }
   if (font_ok)
@@ -594,21 +620,34 @@ void LearnGlyphIds(PPCContext &ctx, uint8_t *base, uint32_t type,
 void BindGlyphSlots(PPCContext &ctx, uint8_t *base) {
   rex::ppc::StackFrame stack(ctx, base);
   const auto pair = stack.Push<std::array<rex::be_u32, 2>>().GetGuestAddress();
-  const std::lock_guard lock(glyph_mutex);
-  for (auto &texture : glyph_textures) {
-    if (!texture.xbox_id)
+  std::array<std::pair<uint32_t, uint32_t>, std::size(glyph_textures)> ids{};
+  {
+    const std::lock_guard lock(glyph_mutex);
+    for (size_t i = 0; i < std::size(glyph_textures); ++i)
+      ids[i] = {glyph_textures[i].xbox_id, glyph_textures[i].playstation_id};
+  }
+  std::array<std::pair<uint32_t, uint32_t>, std::size(glyph_textures)> slots{};
+  for (size_t i = 0; i < std::size(glyph_textures); ++i) {
+    if (!ids[i].first)
       continue;
     uint32_t slot[2];
-    const uint32_t ids[2] = {texture.xbox_id, texture.playstation_id};
-    for (int i = 0; i < 2; ++i) {
+    const uint32_t pair_ids[2] = {ids[i].first, ids[i].second};
+    for (int j = 0; j < 2; ++j) {
       REX_STORE_U32(pair, kGlyphTextureType);
-      REX_STORE_U32(pair + 4, ids[i]);
-      slot[i] = LookupPair(ctx, base, pair);
+      REX_STORE_U32(pair + 4, pair_ids[j]);
+      slot[j] = LookupPair(ctx, base, pair);
     }
-    if (slot[0] && slot[1]) {
-      texture.slot = slot[0];
-      texture.xbox_data = REX_LOAD_U32(slot[0] + 4);
-      texture.playstation_data = REX_LOAD_U32(slot[1] + 4);
+    slots[i] = {slot[0], slot[1]};
+  }
+  const std::lock_guard lock(glyph_mutex);
+  for (size_t i = 0; i < std::size(glyph_textures); ++i) {
+    if (!ids[i].first)
+      continue;
+    auto &texture = glyph_textures[i];
+    if (slots[i].first && slots[i].second) {
+      texture.slot = slots[i].first;
+      texture.xbox_data = REX_LOAD_U32(slots[i].first + 4);
+      texture.playstation_data = REX_LOAD_U32(slots[i].second + 4);
     } else {
       REXLOG_WARN("PC button glyphs: no slot for {}; keeping Xbox art",
                   texture.xbox_name);
@@ -652,9 +691,11 @@ void RequestGlyphUpdate() {
 // TitleApp can unload and relaunch without restarting the process.
 void ResetTitleFeatures() {
   checks.emplace();
+  window_save_failed = false;
   const std::lock_guard lock(glyph_mutex);
   glyph_update_requested = false;
   glyph_base = nullptr;
+  glyph_learning = false;
   glyph_learned = false;
   glyph_shared = false;
   glyph_auto_stopped = glyph_showing_playstation = false;

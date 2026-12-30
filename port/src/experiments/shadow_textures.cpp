@@ -185,7 +185,9 @@ uint64_t Fnv(const void *data, size_t size, uint64_t hash = 0xCBF29CE484222325ul
   return hash;
 }
 
-constexpr uint32_t kMaxTextures = 4096;
+constexpr uint32_t kMaxTextures = kResolveIdBase;
+static_assert(kMaxTextures <= kResolveIdBase,
+              "2D texture IDs must not overlap resolve target descriptor slots");
 constexpr uint32_t kMaxSamplers = 256;
 constexpr uint32_t kMaxDimension = 8192;
 constexpr size_t kFullHashBytes = 256 * 1024;

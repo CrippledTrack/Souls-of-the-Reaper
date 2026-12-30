@@ -116,7 +116,7 @@ def hook_symbols(profile):
     return {b'D3_' + name.encode('ascii') for name, entry in functions.items() if entry['hook']}
 
 
-def split(root, out, workers=1, profiles=None, native=False):
+def split(root, out, workers=1, profiles=None, native=False, target_system=None):
     configs = []
     header = 'diablo3_image.h' if native else 'diablo3_pch.h'
     for variant in ('base', 'update'):
@@ -216,10 +216,13 @@ extern const int guest_imm[];
     if native:
         # Apple's -alias_list takes the implementation first and uses Mach-O
         # external symbol names. ELF lld takes a linker script instead.
-        if sys.platform == 'darwin':
+        # CMake knows the target even when Python runs on a different host.
+        if target_system is None:
+            target_system = {'darwin': 'Darwin', 'win32': 'Windows'}.get(sys.platform, 'Linux')
+        if target_system == 'Darwin':
             write(out / 'aliases.list', b''.join(b'_%s _%s\n_%s _%s\n' % (dest, a, dest, b)
                                                 for a, b, dest in aliases))
-        elif sys.platform == 'win32':
+        elif target_system == 'Windows':
             # Keep the COFF aliases in a response file to avoid the command line limit.
             write(out / 'aliases.rsp', b''.join(b'/alternatename:%s=%s\n/alternatename:%s=%s\n'
                                                % (a, dest, b, dest) for a, b, dest in aliases))
@@ -257,10 +260,14 @@ extern const int guest_imm[];
 
 if __name__ == '__main__':
     root = Path(sys.argv[1])
+    if sys.argv[2] == "--check-registration":
+        check_registration(root)
+        sys.exit(0)
     native = sys.argv[3] == "--native"
     for variant in ('base', 'update'):
         check_registration(root / variant, native)
     # Leave room for the two init compilations, the host and the parent.
     jobs = int(os.environ.get('SOULS_BUILD_JOBS', '1'))
     split(root, Path(sys.argv[2]), max(1, min(jobs - 4, 8)),
-          None if native else Path(sys.argv[3]), native=native)
+          None if native else Path(sys.argv[3]), native=native,
+          target_system=sys.argv[4] if native and len(sys.argv) > 4 else None)

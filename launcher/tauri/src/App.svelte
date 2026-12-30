@@ -60,11 +60,16 @@
   let busy = $state(false);
   let setupOpen = $state(false);
   let buildOpen = $state(false);
-  const panelOpen = $derived(setupOpen || buildOpen);
+  let savePromptOpen = $state(false);
+  let profilePromptOpen = $state(false);
+  const promptOpen = $derived(savePromptOpen || profilePromptOpen);
+  const panelOpen = $derived(setupOpen || buildOpen || promptOpen);
 
   function dismissPanel(event: KeyboardEvent) {
     if (event.key !== 'Escape') return;
-    if (buildOpen) build.close();
+    if (savePromptOpen) savePrompt.cancel();
+    else if (profilePromptOpen) profilePrompt.cancel();
+    else if (buildOpen) build.close();
     else if (setupOpen) panel.hide();
   }
 
@@ -147,21 +152,21 @@
   <AspectDialog {ctx} bind:this={aspectDialog} />
   <SettingsPanel {ctx} bind:this={panel} bind:opened={setupOpen} openBuild={() => { panel.hide(); build.openBuild(); }} />
   <BuildPanel {ctx} bind:this={build} bind:opened={buildOpen} bind:busy showBuilds={found => panel.showBuilds(found)} />
-  <Prompt id="savePrompt" title={t('saves.title')} bind:this={savePrompt}>
+  <Prompt id="savePrompt" title={t('saves.title')} bind:this={savePrompt} bind:opened={savePromptOpen}>
     {#snippet children(answer)}
       <button id="saveCancel" onclick={() => answer(null)}>{t('common.cancel')}</button>
       <button id="saveFresh" onclick={() => answer(false)}>{t('saves.fresh')}</button>
       <button id="saveCopy" onclick={() => answer(true)}>{t('saves.copy')}</button>
     {/snippet}
   </Prompt>
-  <Prompt id="profilePrompt" title={t('profiles.deleteTitle')} bind:this={profilePrompt}>
+  <Prompt id="profilePrompt" title={t('profiles.deleteTitle')} bind:this={profilePrompt} bind:opened={profilePromptOpen}>
     {#snippet children(answer)}
       <button id="profileKeep" onclick={() => answer(false)}>{t('common.cancel')}</button>
       <button id="profileDelete" onclick={() => answer(true)}>{t('profiles.delete')}</button>
     {/snippet}
   </Prompt>
   <div class="winctl">
-    <button id="setupBtn" disabled={buildOpen} onclick={() => panel.toggle()} class="wbtn" type="button"
+    <button id="setupBtn" disabled={buildOpen || promptOpen} onclick={() => panel.toggle()} class="wbtn" type="button"
       aria-label={t('settings.title')} title={t('settings.title')}>
       <span class="wico wico-gear">⚙</span>
     </button>

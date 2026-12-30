@@ -1,5 +1,5 @@
 #include <rex/app/title_app.h>
-#ifdef SOULS_SHADOW_016
+#ifdef SOULS_SHADOW
 #include "experiments/stock/settings.h"
 #endif
 #include <rex/filesystem/file_system.h>
@@ -44,7 +44,7 @@ class Diablo3App final : public rex::app::TitleApp {
 #ifdef SOULS_ENABLE_EXTRA_FEATURES
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     REX_TRY_VOID(TitleApp::OnConfigure(settings));
-#ifdef SOULS_SHADOW_016
+#ifdef SOULS_SHADOW
     REX_TRY_VOID(settings.Register(d3::shadow::Options()));
 #endif
     return settings.Register(d3::features::Options());
@@ -59,14 +59,14 @@ class Diablo3App final : public rex::app::TitleApp {
   void OnRun() override {
     while (!rex::app::IsShutdownRequested() && RunFrame()) {
       d3::features::UpdatePC();
-#ifdef SOULS_SHADOW_016
+#ifdef SOULS_SHADOW
       d3::shadow::UpdateWindow();
 #endif
     }
   }
 
   void OnTitleUnload(rex::kernel::TitleRuntime& title) override {
-#ifdef SOULS_SHADOW_016
+#ifdef SOULS_SHADOW
     d3::shadow::Shutdown();
 #endif
     d3::features::ResetTitleFeatures();
@@ -92,7 +92,7 @@ class Diablo3App final : public rex::app::TitleApp {
       empty_update.type = rex::filesystem::ProviderType::kMemory;
       REX_TRY_VOID(fs.Mount(empty_update));
     }
-#ifdef SOULS_SHADOW_016
+#ifdef SOULS_SHADOW
     d3::shadow::Initialize();
 #endif
     return TitleApp::OnTitleLaunch(title);

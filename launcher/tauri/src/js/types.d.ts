@@ -199,7 +199,7 @@ export interface Commands {
   launch_game: { args: { settings: Settings; options: LaunchConfig }; result: void };
   start_build: { args: { settings: Settings; request: BuildRequest }; result: Build[] };
   check_build_tools: { args: { cmake: string; channel: string }; result: ToolReport | null };
-  install_tools: { args: { cmake: string }; result: ToolReport | null };
+  install_tools: { args: { cmake: string; channel?: string }; result: ToolReport | null };
   cancel_build: { args: undefined; result: void };
   pick_file: { args: { kind: string }; result: string | null };
   open_external: { args: { url: string }; result: void };

@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 
+import cross_windows
 import windows_tools
 import extract_disc
 import extract_update
@@ -67,9 +68,9 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def run(*args, cwd=ROOT):
+def run(*args, cwd=ROOT, env=None):
     print("$ " + " ".join(str(arg) for arg in args), flush=True)
-    subprocess.run([str(arg) for arg in args], cwd=cwd, check=True)
+    subprocess.run([str(arg) for arg in args], cwd=cwd, check=True, env=env)
 
 
 class Step(tuple):
@@ -132,13 +133,25 @@ class Early:
                 os.killpg(self.process.pid, signal.SIGTERM)
             self.process.wait(timeout=10)
         except (OSError, subprocess.TimeoutExpired):
-            self.process.kill()
+            if not WINDOWS:
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except OSError:
+                    self.process.kill()
+            else:
+                self.process.kill()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def task_arguments(args):
     """The options a `--task` child needs to find the same folders and tools."""
     options = ["--game-dir", args.game_dir, "--sdk-source", args.sdk_source, "--sdk-prefix", args.sdk_prefix,
                "--cmake", args.cmake, "--jobs", args.jobs]
+    if cross_windows.target_for(args):
+        options += ["--target", args.target]
     if args.game_dir_update:
         options += ["--game-dir-update", args.game_dir_update]
     return [str(option) for option in options]
@@ -184,6 +197,17 @@ def missing_tools(args, compile_needed, need_patcher):
     elif (cmake_version(args.cmake) or (0, 0)) < (3, 25):
         problems.append(f"{args.cmake} is older than CMake 3.25.")
     # clang-cl (part of the LLVM installer) builds the shader converter on Windows.
+    if compile_needed and cross_windows.target_for(args):
+        tools = cross_windows.TOOLS
+        if getattr(args, "shadow", False) and args.target == cross_windows.ARM64:
+            tools += ("llvm-dlltool",)
+        if getattr(args, "shadow", False) and getattr(args, "shared_guest", False):
+            tools += ("llvm-nm",)
+        for tool in tools:
+            if not shutil.which(tool):
+                problems.append(f"{tool} was not found on PATH.")
+        if not cross_windows.environment_file(args.target).is_file():
+            problems.append(f"Missing {cross_windows.environment_file(args.target)}. Install msvc-wine or set SOTR_MSVC_ROOT.")
     for tool in ("ninja", "clang", "clang++") + (("clang-cl",) if WINDOWS else ()):
         if not shutil.which(tool):
             problems.append(f"{tool} was not found on PATH.")
@@ -202,7 +226,10 @@ def sdk_state(args):
     An SDK installed elsewhere with --sdk-prefix is trusted as given: its patches
     are the caller's responsibility.
     """
-    built = (args.sdk_prefix / ("bin/rexglue.exe" if WINDOWS else "bin/rexglue")).is_file()
+    cross = cross_windows.target_for(args)
+    if cross and not rexglue_basic.host_ready():
+        return "missing"
+    built = (args.sdk_prefix / ("bin/rexglue.exe" if WINDOWS or cross else "bin/rexglue")).is_file()
     if not built:
         return "missing"
     return "current" if rexglue_basic.install_current(args.sdk_prefix) else "stale"
@@ -238,7 +265,7 @@ def check_free_space(args, need_base, need_separate_update, need_sdk, compile_ne
     if need_sdk:
         writes.append((args.sdk_source, SDK_BYTES))
     if need_converter:
-        writes.append((shader_converter.WORKSPACE, CONVERTER_BYTES))
+        writes.append((shader_converter.workspace_for(cross_windows.target_for(args)), CONVERTER_BYTES))
     if compile_needed:
         writes.append((ROOT / "port", VARIANT_BYTES * len(args.variants) + CODEGEN_BYTES * 2))
     needed = {}  # device -> [folder, bytes]
@@ -307,6 +334,10 @@ def basic_variants(args):
 
 
 def build_sdk(args):
+    if cross_windows.target_for(args) and not rexglue_basic.host_ready():
+        host = argparse.Namespace(**vars(args))
+        host.target, host.sdk_prefix = None, rexglue_basic.PREFIX
+        rexglue_basic.build_sdk(host, host.cmake, run)
     rexglue_basic.build_sdk(args, args.cmake, run)
 
 
@@ -317,7 +348,7 @@ def codegen_kind(variant):
 
 # What `--task <name>` runs: each is one step's own work, safe beside the steps before it.
 TASKS = {"sdk": build_sdk,
-         "converter": lambda args: shader_converter.build(args.cmake, args.jobs, run)}
+         "converter": lambda args: shader_converter.build(args.cmake, args.jobs, run, cross=cross_windows.target_for(args))}
 
 
 def build_variant(args, variant):
@@ -325,7 +356,7 @@ def build_variant(args, variant):
     update, plain = VARIANTS[variant]
     generated = vars(args).setdefault("generated", set())  # already generated during this invocation
     game = game_update_dir(args) if update else args.game_dir
-    if WINDOWS or MACOS:
+    if WINDOWS or MACOS or cross_windows.target_for(args):
         options = argparse.Namespace(**vars(args))
         options.regenerate = args.regenerate and codegen_kind(variant) not in generated
         rexglue_basic.build_single(options, run, game, update, plain)
@@ -370,12 +401,12 @@ def variant_build_dir(args, variant):
     update, plain = VARIANTS[variant]
     if getattr(args, "shadow", False):
         return rexglue_basic.shadow_host_dir(update, getattr(args, "native_variants", False),
-                                            getattr(args, "shared_guest", False))
+                                            getattr(args, "shared_guest", False), cross_windows.target_for(args))
     if getattr(args, "native_variants", False):
-        return rexglue_basic.native_host_dir(getattr(args, "shared_guest", False), plain)
+        return rexglue_basic.native_host_dir(getattr(args, "shared_guest", False), plain, cross_windows.target_for(args))
     if getattr(args, "shared_guest", False):
         return rexglue_basic.shared_host_dir(update, plain)
-    return rexglue_basic.host_dir(update, plain)
+    return rexglue_basic.host_dir(update, plain, cross_windows.target_for(args))
 
 
 def build_pair(args):
@@ -392,13 +423,14 @@ def build_pair(args):
         game = game_update_dir(args) if update else args.game_dir
         mode = "shadow" if getattr(args, "shadow", False) else "basic" if plain else "normal"
         if (game, title, mode) not in staged:
-            game_bin.stage(variant_build_dir(args, variant), game, title, args.shared_guest, mode)
+            game_bin.stage(variant_build_dir(args, variant), game, title, args.shared_guest, mode,
+                           target=getattr(args, "target", None))
             staged.add((game, title, mode))
 
 
-def converter_state():
+def converter_state(args):
     """The Shadow renderer's shader converter: "missing", "stale" or "current"."""
-    return shader_converter.state()
+    return shader_converter.state(cross=cross_windows.target_for(args))
 
 
 def plan(args):
@@ -415,7 +447,7 @@ def plan(args):
     # Basic builds have no Shadow renderer, so they do not need it.
     need_converter = (compile_needed and getattr(args, "shadow", False)
                       and any(v not in getattr(args, "basic_variants", ()) for v in args.variants)
-                      and converter_state() != "current")
+                      and converter_state(args) != "current")
 
     if need_base and not args.iso:
         raise BuildError(f"No extracted disc in {args.game_dir}; choose your disc image (ISO).")
@@ -435,7 +467,7 @@ def plan(args):
                          "The installed ReXGlue SDK is out of date and rebuilding it was not approved.")
     if need_converter and args.no_sdk_download:
         raise BuildError("The Shadow renderer's shader converter (XenosRecomp) is not built yet and "
-                         "downloading it was not approved." if converter_state() == "missing" else
+                         "downloading it was not approved." if converter_state(args) == "missing" else
                          "The shader converter (XenosRecomp) is out of date and rebuilding it was not approved.")
 
     if need_base:
@@ -471,7 +503,7 @@ def plan(args):
         ahead.append(converter)
         steps.append(Step("Build shader converter (one-time)", converter.finish))
     if compile_needed and getattr(args, "native_variants", False):
-        if HOST == "linux" and not shutil.which("ld.lld"):
+        if HOST == "linux" and not cross_windows.target_for(args) and not shutil.which("ld.lld"):
             raise BuildError("--native-variants requires ld.lld")
         label = "Build SDK-native Base and Update variants"
         if args.shared_guest:
@@ -526,12 +558,23 @@ def main(argv=None):
     parser.add_argument("--basic", action="store_true",
                         help="Build basic: the game without the optional PC features or the Shadow renderer. "
                              "Executables without a verified port of those always build this way")
-    parser.add_argument("--shadow", action="store_true", help="Build the RexGlue 0.16 Shadow renderer")
+    parser.add_argument("--shadow", action="store_true", help="Build the Shadow Vulkan renderer")
     parser.add_argument("--native-variants", action="store_true",
                         help="Build one executable per host with SDK-native variant dispatch")
     parser.add_argument("--shared-guest", action="store_true",
-                        help="Share generated functions across Base and Update on 0.16 (defaults to both)")
+                        help="Share generated functions across Base and Update (defaults to both)")
+    parser.add_argument("--target", choices=list(cross_windows.PREFIXES),
+                        help="Cross-compile from Linux x64 with msvc-wine (default: native)")
     args = parser.parse_args(argv)
+    if args.target:
+        if game_bin.platform_dir() != "linux-x64":
+            parser.error(f"--target {args.target} requires a Linux x64 build host")
+        if args.shared_guest and not args.native_variants:
+            parser.error("Use --native-variants with --shared-guest for Windows")
+        reserved = [rexglue_basic.PREFIX, *(path for name, path in cross_windows.PREFIXES.items() if name != args.target)]
+        if args.sdk_prefix and any(args.sdk_prefix.resolve() == path.resolve() for path in reserved):
+            parser.error("Choose a separate SDK prefix for each target")
+        args.sdk_prefix = args.sdk_prefix or cross_windows.PREFIXES[args.target]
     paired = args.native_variants or args.shared_guest
     if HOST != "linux" and args.shared_guest and not args.native_variants:
         parser.error("Use --native-variants with --shared-guest on Windows and macOS")
@@ -574,7 +617,7 @@ def main(argv=None):
         status = {"state": sdk_state(args), "repository": lock["repository"], "commit": lock["commit"]}
         if args.shadow:
             converter = shader_converter.lock()
-            status["converter"] = {"state": converter_state(), "repository": converter["repository"],
+            status["converter"] = {"state": converter_state(args), "repository": converter["repository"],
                                    "commit": converter["commit"]}
         print(json.dumps(status))
         return

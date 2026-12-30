@@ -84,8 +84,9 @@ export function createProfiles(ctx, confirm) {
 
   /** @param {import('./types').Profile} profile */
   async function remove(profile) {
+    const build = loadedFor;
     const yes = await confirm(t('profiles.deleteQuestion', { name: profile.name }));
-    if (yes) await change(() => ctx.host.invoke('delete_profile', { settings, build: loadedFor, xuid: profile.xuid }));
+    if (yes) await change(() => ctx.host.invoke('delete_profile', { settings, build, xuid: profile.xuid }));
   }
 
   /** @param {string} id @param {string} name */

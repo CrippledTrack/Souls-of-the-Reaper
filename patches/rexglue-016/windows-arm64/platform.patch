@@ -1,0 +1,184 @@
+--- a/thirdparty/excrypt/src/fp61.hpp
++++ b/thirdparty/excrypt/src/fp61.hpp
+@@ -73,7 +73,7 @@
+   return (middle << 32) | static_cast<uint32_t>(p00);
+ }
+ 
+-#if defined(_MSC_VER) && defined(_WIN64)
++#if defined(_MSC_VER) && defined(_M_X64)
+ // Visual Studio 64-bit
+ 
+ # include <intrin.h>
+--- a/thirdparty/simde/simde/x86/sse.h
++++ b/thirdparty/simde/simde/x86/sse.h
+@@ -34,7 +34,9 @@
+ #include "../simde-f16.h"
+ 
+ #if defined(_WIN32) && !defined(SIMDE_X86_SSE_NATIVE) && defined(_MSC_VER)
+-  #define NOMINMAX
++  #ifndef NOMINMAX
++    #define NOMINMAX
++  #endif
+   #include <windows.h>
+ #endif
+ 
+--- /dev/null
++++ b/src/base/context_win_arm64.h
+@@ -0,0 +1,39 @@
++#pragma once
++
++#include <cstring>
++#include <rex/platform/exception_handler.h>
++#include "platform_win.h"
++
++namespace rex::platform {
++
++inline void CaptureArm64Context(HostThreadContext& dst, const CONTEXT& src) {
++  static_assert(sizeof(dst.x) == sizeof(src.X));
++  static_assert(sizeof(dst.v) == sizeof(src.V));
++  std::memcpy(dst.x, src.X, sizeof(dst.x));
++  std::memcpy(dst.v, src.V, sizeof(dst.v));
++  dst.sp = src.Sp;
++  dst.pc = src.Pc;
++  dst.pstate = src.Cpsr;
++  dst.fpcr = src.Fpcr;
++  dst.fpsr = src.Fpsr;
++}
++
++inline void ResumeArm64Context(CONTEXT& dst, const HostThreadContext& src, const Exception& ex) {
++  dst.Pc = src.pc;
++  dst.Sp = src.sp;
++  dst.Cpsr = static_cast<DWORD>(src.pstate);
++  dst.Fpcr = src.fpcr;
++  dst.Fpsr = src.fpsr;
++  for (unsigned i = 0; i < 31; ++i) {
++    if (ex.GetModifiedXRegisters() & (1u << i)) {
++      dst.X[i] = src.x[i];
++    }
++  }
++  for (unsigned i = 0; i < 32; ++i) {
++    if (ex.GetModifiedVRegisters() & (1u << i)) {
++      std::memcpy(&dst.V[i], &src.v[i], sizeof(src.v[i]));
++    }
++  }
++}
++
++}  // namespace rex::platform
+--- a/src/base/crash_win.cpp
++++ b/src/base/crash_win.cpp
+@@ -12,6 +12,9 @@
+ 
+ #include "base/crash_report.h"
+ #include "platform_win.h"
++#if REX_ARCH_ARM64
++#include "context_win_arm64.h"
++#endif
+ 
+ namespace rex::platform {
+ 
+@@ -75,15 +78,23 @@
+     return EXCEPTION_CONTINUE_SEARCH;
+   }
+   HostThreadContext context{};
++#if REX_ARCH_ARM64
++  CaptureArm64Context(context, *info->ContextRecord);
++#else
+   context.rip = info->ContextRecord->Rip;
+   context.eflags = info->ContextRecord->EFlags;
+   std::memcpy(context.int_registers, &info->ContextRecord->Rax, sizeof(context.int_registers));
+   std::memcpy(context.xmm_registers, &info->ContextRecord->Xmm0, sizeof(context.xmm_registers));
++#endif
+ 
+   detail::FaultReport fault;
+   fault.kind = ExceptionName(code);
+   fault.code = code;
++#if REX_ARCH_ARM64
++  fault.pc = context.pc;
++#else
+   fault.pc = context.rip;
++#endif
+   fault.context = &context;
+   if ((code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_IN_PAGE_ERROR) &&
+       info->ExceptionRecord->NumberParameters >= 2) {
+--- a/src/base/exception_handler_win.cpp
++++ b/src/base/exception_handler_win.cpp
+@@ -14,6 +14,9 @@
+ #if REX_PLATFORM_WIN32
+ 
+ #include "platform_win.h"
++#if REX_ARCH_ARM64
++#include "context_win_arm64.h"
++#endif
+ 
+ #include <algorithm>
+ #include <iterator>
+@@ -44,12 +47,16 @@
+   }
+ 
+   HostThreadContext thread_context;
++#if REX_ARCH_ARM64
++  CaptureArm64Context(thread_context, *ex_info->ContextRecord);
++#else
+   thread_context.rip = ex_info->ContextRecord->Rip;
+   thread_context.eflags = ex_info->ContextRecord->EFlags;
+   std::memcpy(thread_context.int_registers, &ex_info->ContextRecord->Rax,
+               sizeof(thread_context.int_registers));
+   std::memcpy(thread_context.xmm_registers, &ex_info->ContextRecord->Xmm0,
+               sizeof(thread_context.xmm_registers));
++#endif
+ 
+   Exception ex;
+   switch (ex_info->ExceptionRecord->ExceptionCode) {
+@@ -79,6 +86,9 @@
+ 
+   for (size_t i = 0; i < rex::CountOf(g_handlers) && g_handlers[i].fn; ++i) {
+     if (g_handlers[i].fn(&ex, g_handlers[i].data)) {
++#if REX_ARCH_ARM64
++      ResumeArm64Context(*ex_info->ContextRecord, thread_context, ex);
++#else
+       ex_info->ContextRecord->Rip = thread_context.rip;
+       ex_info->ContextRecord->EFlags = thread_context.eflags;
+       u32 modified_register_index;
+@@ -94,6 +104,7 @@
+         std::memcpy(&ex_info->ContextRecord->Xmm0 + modified_register_index,
+                     &thread_context.xmm_registers[modified_register_index], sizeof(VectorRegister));
+       }
++#endif
+       return EXCEPTION_CONTINUE_EXECUTION;
+     }
+   }
+--- a/cmake/rexglue_physical_offset.cmake
++++ b/cmake/rexglue_physical_offset.cmake
+@@ -16,7 +16,9 @@
+   set(_rex_offset_arm64 TRUE)
+ endif ()
+ 
+-if (APPLE AND _rex_offset_arm64)
++# ARM64 Wine can report 4 KiB pages even when shared mappings need 16 KiB
++# alignment. Use the existing translated offset on both Wine and Windows.
++if ((APPLE OR WIN32) AND _rex_offset_arm64)
+   set(REX_PHYSICAL_OFFSET_IN_CODE ON)
+ elseif (CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" AND _rex_offset_arm64)
+   set(_rex_offset_default OFF)
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -279,7 +279,8 @@
+     REXSYS_ERROR("Unable to allocate the kernel pool page table.");
+     return false;
+   }
+-  if ((system_page_size_ > 0x1000) != rex::memory::detail::kPhysicalOffsetInCode) {
++  // An aligned view with the offset applied in code also works on 4 KiB Windows.
++  if (system_page_size_ > 0x1000 && !rex::memory::detail::kPhysicalOffsetInCode) {
+     REXSYS_ERROR(
+         "The host page size is 0x{:X}, which does not match how this build applies the 0xE0000000 "
+         "view offset. Rebuild with the CMake option REX_PHYSICAL_OFFSET_IN_CODE {}.",
+@@ -456,7 +457,8 @@
+     {
+         0xE0000000,
+         0xFFFFFFFF,
+-        0x0000000100001000ull,
++        // Keep the shared file offset aligned when guest code adds the 4 KiB.
++        rex::memory::detail::kPhysicalOffsetInCode ? 0x0000000100000000ull : 0x0000000100001000ull,
+     },
+     {
+         0x100000000,

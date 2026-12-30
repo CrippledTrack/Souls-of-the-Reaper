@@ -14,7 +14,7 @@ pub fn save_settings(host: tauri::State<Host>, settings: Settings) -> Result<Vec
     write_settings(&host.settings_file, &settings)?;
     let mut builds = host.discover();
     game::prefer_staged(&mut builds, host.platform, &settings, &host.defaults);
-    *host.builds.lock().unwrap() = builds.clone();
+    *host.builds.lock().unwrap_or_else(|e| e.into_inner()) = builds.clone();
     Ok(builds)
 }
 
@@ -55,7 +55,7 @@ pub async fn launch_game(
             ));
     }
     let build = {
-        let builds = host.builds.lock().unwrap();
+        let builds = host.builds.lock().unwrap_or_else(|e| e.into_inner());
         match &options.build {
             Some(id) => builds.iter().find(|b| &b.id == id),
             None => builds.first(),
@@ -93,9 +93,10 @@ pub async fn launch_game(
 
     let stdio_log = user.join("launcher-stdio.log");
     let output = fs::File::create(&stdio_log).map_err(|e| e.to_string())?;
+    let exec_dir = executable.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
     let mut child = command
         .args(&args)
-        .current_dir(executable.parent().unwrap())
+        .current_dir(exec_dir)
         .stdout(Stdio::from(output.try_clone().map_err(|e| e.to_string())?))
         .stderr(Stdio::from(output))
         .spawn()

@@ -23,6 +23,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <fstream>
 #include <cstdio>
 #include <filesystem>
 #include <mutex>
@@ -114,10 +115,11 @@ void Capture(const uint8_t *base, uint32_t object, uint32_t physical, const char
   std::snprintf(name, sizeof(name), "%s_%016llx.bin", (flags & 1) ? "vs" : "ps",
                 static_cast<unsigned long long>(hash));
   const auto path = std::filesystem::path(folder) / name;
-  if (FILE *file = std::fopen(path.string().c_str(), "wb")) {
-    std::fwrite(blob.data(), 1, blob.size(), file);
-    std::fclose(file);
-  } else {
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file.write(reinterpret_cast<const char *>(blob.data()),
+             static_cast<std::streamsize>(blob.size()));
+  file.close();
+  if (!file) {
     REXLOG_WARN("capture_shaders: cannot write {}", path.string());
   }
 }

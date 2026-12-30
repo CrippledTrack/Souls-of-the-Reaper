@@ -3,7 +3,37 @@
 set(shadow_dir "${CMAKE_CURRENT_LIST_DIR}/../src/experiments")
 set(sdk "${CMAKE_CURRENT_LIST_DIR}/../../third_party/rexglue-sdk")
 find_path(shadow_vk_headers vulkan/vulkan.h HINTS "${sdk}/thirdparty/Vulkan-Headers/include" "$ENV{VULKAN_SDK}/Include" "$ENV{VULKAN_SDK}/include" REQUIRED)
-find_library(shadow_vulkan NAMES vulkan vulkan-1 HINTS "$ENV{VULKAN_SDK}/Lib" "$ENV{VULKAN_SDK}/lib" REQUIRED)
+if(WIN32 AND CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+    # The host Wine package only supplies an x64 import library. Generate ARM64
+    # import stubs from the Vulkan declarations. LLD pulls in only symbols used.
+    find_program(shadow_dlltool llvm-dlltool REQUIRED)
+    set(shadow_vulkan "${CMAKE_CURRENT_BINARY_DIR}/vulkan-1.lib")
+    set(vk_def "${CMAKE_CURRENT_BINARY_DIR}/vulkan-1.def")
+    set(exports "LIBRARY vulkan-1.dll\nEXPORTS\n")
+    foreach(header vulkan_core.h vulkan_win32.h)
+        set(path "${shadow_vk_headers}/vulkan/${header}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+        file(STRINGS "${path}" prototypes REGEX "^VKAPI_ATTR .* VKAPI_CALL vk")
+        foreach(proto IN LISTS prototypes)
+            string(REGEX REPLACE "^.* VKAPI_CALL (vk[A-Za-z0-9_]+).*" "\\1" symbol "${proto}")
+            string(APPEND exports "${symbol}\n")
+        endforeach()
+    endforeach()
+    file(CONFIGURE OUTPUT "${vk_def}" CONTENT "${exports}" @ONLY)
+    add_custom_command(OUTPUT "${shadow_vulkan}"
+        COMMAND "${shadow_dlltool}" -m arm64 -d "${vk_def}" -l "${shadow_vulkan}"
+        DEPENDS "${vk_def}" VERBATIM)
+    add_custom_target(shadow_imports DEPENDS "${shadow_vulkan}")
+elseif(WIN32 AND CMAKE_CROSSCOMPILING)
+    # Link the Windows loader import library, never the Linux Vulkan loader.
+    find_file(shadow_vulkan NAMES vulkan-1.lib libvulkan-1.a
+        HINTS "$ENV{VULKAN_SDK}/Lib" "$ENV{VULKAN_SDK}/lib"
+        PATHS /usr/lib/wine/x86_64-windows /usr/lib64/wine/x86_64-windows
+              /usr/lib/x86_64-linux-gnu/wine/x86_64-windows
+        NO_DEFAULT_PATH REQUIRED)
+else()
+    find_library(shadow_vulkan NAMES vulkan vulkan-1 HINTS "$ENV{VULKAN_SDK}/Lib" "$ENV{VULKAN_SDK}/lib" REQUIRED)
+endif()
 find_library(shadow_sdl NAMES SDL3 PATHS "${rexglue_DIR}/../.." NO_DEFAULT_PATH REQUIRED)
 
 function(souls_shadow_host target title)
@@ -14,8 +44,11 @@ function(souls_shadow_host target title)
         "${shadow_dir}/shadow_textures.cpp" "${shadow_dir}/shadow_shaders.cpp"
         "${shadow_dir}/shadow_compare.cpp" "${shadow_dir}/stock/platform.cpp"
         "${shadow_dir}/stock/overlay.cpp")
-    target_compile_definitions(${target} PRIVATE SOULS_SHADOW_016=1 VK_ENABLE_BETA_EXTENSIONS)
+    target_compile_definitions(${target} PRIVATE SOULS_SHADOW=1 VK_ENABLE_BETA_EXTENSIONS)
     target_include_directories(${target} PRIVATE "${shadow_dir}/.." "${shadow_vk_headers}")
+    if(TARGET shadow_imports)
+        add_dependencies(${target} shadow_imports)
+    endif()
     target_link_libraries(${target} PRIVATE "${shadow_vulkan}" "${shadow_sdl}")
     set_target_properties(${target} PROPERTIES OUTPUT_NAME diablo3
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shadow")
@@ -31,7 +64,7 @@ function(souls_shadow_host target title)
         target_include_directories(${hooks} PRIVATE "${root}" "${shadow_dir}/..")
         target_link_libraries(${hooks} PRIVATE rex::sdk)
         rexglue_apply_target_settings(${hooks})
-        target_compile_definitions(${hooks} PRIVATE SOULS_SHADOW_016=1)
+        target_compile_definitions(${hooks} PRIVATE SOULS_SHADOW=1)
         if(image STREQUAL "update")
             target_compile_definitions(${hooks} PRIVATE SOULS_TITLE_UPDATE=1)
         endif()

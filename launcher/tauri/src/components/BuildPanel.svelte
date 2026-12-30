@@ -95,7 +95,7 @@
     clearLog();
     step = t('build.step.installing');
     try {
-      report = await host.invoke('install_tools', { cmake: cmake.value.trim() });
+      report = await host.invoke('install_tools', { cmake: cmake.value.trim(), channel });
       if (report) step = t(report.ready ? 'build.step.installed' : 'build.step.stillMissing');
       else await checkTools();
     } catch (error) { step = describe(error); await checkTools(); }

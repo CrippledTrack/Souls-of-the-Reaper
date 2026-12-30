@@ -58,7 +58,9 @@ pub fn copy_saves(from: &Path, to: &Path) -> io::Result<u64> {
     if has_saves(to) {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already holds saves", to.display())));
     }
-    let staging = to.with_extension("copying");
+    let mut staging_os = to.as_os_str().to_os_string();
+    staging_os.push(".copying");
+    let staging = PathBuf::from(staging_os);
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
     let copied = copy_tree(from, &staging, Path::new(""));
@@ -89,10 +91,11 @@ fn copy_tree(from: &Path, to: &Path, relative: &Path) -> io::Result<u64> {
             continue;
         }
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
             fs::create_dir_all(&target)?;
             count += copy_tree(&entry.path(), &target, &rel)?;
-        } else {
+        } else if file_type.is_file() {
             fs::copy(entry.path(), &target)?;
             count += 1;
         }

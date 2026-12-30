@@ -78,7 +78,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     game::apply_default_build(&mut settings.ui_state, &builds, update);
 
     let stable_016 = env!("SOTR_STABLE_016") == "1";
-    let development = fetched.as_ref().is_some_and(|f| f.development.is_some());
+    let development = fetched.as_ref().is_some_and(|f| {
+        f.development.as_ref().is_some_and(|d| d.root != f.stable.root)
+    });
     let caps = Caps {
         local_profiles: game::system_link_instance().is_none(),
         platform: platform.name(),

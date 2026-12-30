@@ -82,6 +82,7 @@ def stage(source, workspace, patch_dir, patches):
                                     stderr=subprocess.PIPE)
             if result.returncode:
                 raise ValueError(f"Cannot apply {name}: {os.fsdecode(result.stderr)}")
+        backup = None
         if staged.exists():
             # Preserve Ninja's incremental build for files unaffected by patch edits.
             for path in tree.rglob("*"):
@@ -90,6 +91,12 @@ def stage(source, workspace, patch_dir, patches):
                         and old.is_file() and filecmp.cmp(path, old, shallow=False)):
                     stat = old.stat()
                     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-            staged.rename(Path(tmp) / "old")
-        tree.rename(staged)
+            backup = Path(tmp) / "old"
+            staged.rename(backup)
+        try:
+            tree.rename(staged)
+        except BaseException:
+            if backup and backup.exists() and not staged.exists():
+                backup.rename(staged)
+            raise
     return staged

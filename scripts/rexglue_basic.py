@@ -5,6 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import cross_windows
 import game_bin
 import isolated_patches
 import sdk_patches
@@ -50,43 +51,63 @@ def stage_sdk(source, workspace, patches):
     return isolated_patches.stage(source, workspace, PATCH_DIR, patches)
 
 
-def build_dir(update):
+def build_dir(update, cross=False):
+    platform = "cross-win" if cross else NATIVE_PLATFORM
+    if cross == cross_windows.ARM64:
+        platform += "-arm64"
     suffix = "-update" if update else ""
-    return ROOT / "port/out/build" / f"{NATIVE_PLATFORM}-basic{suffix}-016"
+    return ROOT / "port/out/build" / f"{platform}-basic{suffix}-016"
 
 
-def shadow_host_dir(update, native=False, shared=False):
+def shadow_host_dir(update, native=False, shared=False, cross=False):
     if native:
-        return native_build_dir(shared) / "shadow"
+        return native_build_dir(shared, cross) / "shadow"
     if shared:
         return shared_host_dir(update, True) / "shadow"
-    return build_dir(update) / "shadow"
+    return build_dir(update, cross) / "shadow"
 
 
-def stage_shadow(host):
-    if not shader_converter.staged(host):
-        shader_converter.stage(host)
+def stage_shadow(host, cross=None):
+    if not shader_converter.staged(host, cross=cross):
+        shader_converter.stage(host, cross=cross)
 
 
-def host_dir(update, plain):
-    build = build_dir(update)
+def host_dir(update, plain, cross=None):
+    build = build_dir(update, cross)
     return build if plain else build / "normal"
 
 
+def host_ready():
+    return (PREFIX / "bin/rexglue").is_file() and install_current(PREFIX.resolve())
+
+
 def install_current(prefix):
-    if prefix != PREFIX.resolve():
+    cross = next((name for name, path in cross_windows.PREFIXES.items() if path.resolve() == prefix), None)
+    if not cross and prefix != PREFIX.resolve():
         return True  # Explicit external installs are managed by the caller.
     try:
         stamp = json.loads((prefix / sdk_patches.STAMP).read_text())
     except (OSError, ValueError):
         return False
-    return stamp == build_identity()
+    return stamp == sdk_identity(cross)
+
+
+def sdk_identity(cross):
+    pinned = build_identity()
+    if cross:
+        pinned.update(cross_windows.identity(cross))
+        if cross == cross_windows.ARM64:
+            pinned["architecture"] = "armv8-a"
+            extra = isolated_patches.identity({}, PATCH_DIR / cross)["patches"]
+            pinned["patches"].update({f"{cross}/{name}": digest for name, digest in extra.items()})
+    return pinned
 
 
 def build_sdk(args, cmake, run):
-    pinned = build_identity()
+    cross = cross_windows.target_for(args)
+    pinned = sdk_identity(cross)
     prepare_sdk(args.sdk_source, pinned, run)
-    workspace = SDK_BUILD
+    workspace = cross_windows.workspace(cross) if cross else SDK_BUILD
     if args.sdk_source != SOURCE:
         # CMake caches the absolute source path.
         suffix = hashlib.sha256(str(args.sdk_source).encode()).hexdigest()[:12]
@@ -98,9 +119,14 @@ def build_sdk(args, cmake, run):
     build = workspace / "build"
     cpu = cpu_flag(pinned["architecture"])
     cc, cxx = ("/usr/bin/clang", "/usr/bin/clang++") if sys.platform == "darwin" else ("clang", "clang++")
+    toolchain = [f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cxx}",
+                 f"-DCMAKE_C_FLAGS={cpu}", f"-DCMAKE_CXX_FLAGS={cpu}"]
+    if cross:
+        run = cross_windows.runner(run, cross)
+        toolchain = [f"-DCMAKE_TOOLCHAIN_FILE={cross_windows.toolchain(args.target)}",
+                     f"-Dfxc={ROOT / 'scripts/windows_fxc.py'}"]
     run(cmake, "-S", source, "-B", build, "-G", "Ninja",
-        "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cxx}",
-        f"-DCMAKE_C_FLAGS={cpu}", f"-DCMAKE_CXX_FLAGS={cpu}",
+        "-DCMAKE_BUILD_TYPE=Release", *toolchain,
         "-DREXGLUE_ENABLE_TRACY=OFF", "-DREXGLUE_BUILD_TESTS=OFF",
         f"-DCMAKE_INSTALL_PREFIX={args.sdk_prefix}")
     run(cmake, "--build", build, "--parallel", args.jobs)
@@ -189,7 +215,10 @@ def write_native_manifest(game, update_game, force=False):
 def configure_pair(args, run, source, build, *flags):
     compiler = "/usr/bin/clang++" if sys.platform == "darwin" else "clang++"
     toolchain = [f"-DCMAKE_CXX_COMPILER={compiler}", f"-DCMAKE_CXX_FLAGS={cpu_flag()}"]
-    if sys.platform == "linux":
+    if cross_windows.target_for(args):
+        toolchain = [f"-DCMAKE_TOOLCHAIN_FILE={cross_windows.toolchain(args.target)}",
+                     f"-DSOULS_HOST_REXGLUE={PREFIX / 'bin/rexglue'}"]
+    elif sys.platform == "linux":
         linker = "-fuse-ld=lld" if shutil.which("ld.lld") else ""
         toolchain.append(f"-DCMAKE_EXE_LINKER_FLAGS={linker}")
     run(args.cmake, "-S", source, "-B", build, "-G", "Ninja",
@@ -207,40 +236,50 @@ def build_single(args, run, game, update, plain):
     if hashlib.sha256(xex.read_bytes()).hexdigest() != expected:
         raise ValueError(f"Default.xex mismatch for {title}")
     write_manifest(game, xex, update, args.regenerate)
-    build = build_dir(update)
+    cross = cross_windows.target_for(args)
+    if cross:
+        run = cross_windows.runner(run, cross)
+    build = build_dir(update, cross)
     configure_pair(args, run, PROJECT, build,
                    f"-DSOULS_TITLE_UPDATE={'ON' if update else 'OFF'}",
                    f"-DSOULS_ENABLE_EXTRA_FEATURES={'OFF' if plain else 'ON'}",
-                   f"-DSOULS_SHADOW_016={'ON' if args.shadow else 'OFF'}", f"-DSOULS_BASE_XEX={xex}")
+                   f"-DSOULS_SHADOW={'ON' if args.shadow else 'OFF'}", f"-DSOULS_BASE_XEX={xex}")
     if getattr(args, "codegen_only", False):
         run(args.cmake, "--build", build, "--parallel", args.jobs, "--target", f"{title}_codegen")
         return
     target = "diablo3_shadow" if args.shadow else "diablo3" if plain else "diablo3_pc"
     run(args.cmake, "--build", build, "--parallel", args.jobs, "--target", target)
-    host = build / "shadow" if args.shadow else host_dir(update, plain)
+    host = build / "shadow" if args.shadow else build if plain else build / "normal"
     if args.shadow:
-        stage_shadow(host)
-    game_bin.stage(host, game, title, False, "shadow" if args.shadow else "basic" if plain else "normal")
+        stage_shadow(host, cross=cross)
+    game_bin.stage(host, game, title, False, "shadow" if args.shadow else "basic" if plain else "normal",
+                   target=getattr(args, "target", None))
 
 
-def native_build_dir(shared):
+def native_build_dir(shared, cross=False):
+    if cross:
+        platform = "cross-win-arm64" if cross == cross_windows.ARM64 else "cross-win"
+        return ROOT / "port/out/build" / (platform + ("-native-shared-016" if shared else "-native-016"))
     return ROOT / f"port/out/build/{NATIVE_PLATFORM}-native-shared-016" if shared else NATIVE_BUILD
 
 
-def native_host_dir(shared, plain):
-    build = native_build_dir(shared)
+def native_host_dir(shared, plain, cross=False):
+    build = native_build_dir(shared, cross)
     return build if plain else build / "normal"
 
 
 def build_native(args, run):
     write_native_manifest(args.game_dir, args.game_dir_update or args.game_dir, args.regenerate)
-    build = native_build_dir(args.shared_guest)
+    cross = cross_windows.target_for(args)
+    if cross:
+        run = cross_windows.runner(run, cross)
+    build = native_build_dir(args.shared_guest, cross)
     targets = set("diablo3" if v.endswith("-plain") else "diablo3_pc" for v in args.variants)
     shadow = getattr(args, "shadow", False)
     if shadow:
         targets = {"diablo3_shadow"}
     pc = shadow or "diablo3_pc" in targets
-    flags = [f"-DSOULS_SHADOW_016={'ON' if shadow else 'OFF'}", "-DSOULS_NATIVE_VARIANTS=ON",
+    flags = [f"-DSOULS_SHADOW={'ON' if shadow else 'OFF'}", "-DSOULS_NATIVE_VARIANTS=ON",
              f"-DSOULS_SHARE_NATIVE={'ON' if args.shared_guest else 'OFF'}",
              f"-DSOULS_ENABLE_EXTRA_FEATURES={'ON' if pc else 'OFF'}"]
     if pc:
@@ -250,7 +289,7 @@ def build_native(args, run):
     run(args.cmake, "-E", "env", f"SOULS_BUILD_JOBS={args.jobs}",
         args.cmake, "--build", build, "--parallel", args.jobs, "--target", *sorted(targets))
     if shadow:
-        stage_shadow(build / "shadow")
+        stage_shadow(build / "shadow", cross=cross)
 
 
 def shared_host_dir(update, plain):
@@ -268,7 +307,7 @@ def build_shared(args, run):
         flags = ["-DSOULS_ENABLE_EXTRA_FEATURES=ON", f"-DSOULS_XEX_base={args.game_dir / 'Default.xex'}",
                  f"-DSOULS_XEX_update={update}"]
     shadow = getattr(args, "shadow", False)
-    flags.append(f"-DSOULS_SHADOW_016={'ON' if shadow else 'OFF'}")
+    flags.append(f"-DSOULS_SHADOW={'ON' if shadow else 'OFF'}")
     if shadow:
         targets = ["shadow_base", "shadow_update"]
     configure_pair(args, run, PROJECT / "shared", SHARED_BUILD, *flags)
@@ -277,4 +316,4 @@ def build_shared(args, run):
         args.cmake, "--build", SHARED_BUILD, "--parallel", args.jobs, "--target", *targets)
     if shadow:
         for update in (False, True):
-            stage_shadow(shadow_host_dir(update, shared=True))
+            stage_shadow(shadow_host_dir(update, shared=True), cross=None)

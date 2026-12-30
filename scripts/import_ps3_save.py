@@ -207,8 +207,8 @@ def import_save(source, output, xuid, reference=None, name=None):
     try:
         package = output / xuid.upper() / TITLE_ID / "00000001" / "d3save"
         (package / "heroes").mkdir(parents=True)
-        for name, raw in payloads.items():
-            with (package / name).open("xb") as file:
+        for rel_path, raw in payloads.items():
+            with (package / rel_path).open("xb") as file:
                 file.write(raw)
         report["destination_package"] = str(package)
         report["xuid"] = xuid.upper()

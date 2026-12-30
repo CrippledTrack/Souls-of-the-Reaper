@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -82,12 +83,15 @@ void ReplaceRenderScaleFile(const std::filesystem::path &temporary,
 // Replace the file only after writing a complete temporary copy.
 inline void SaveSetting(const std::filesystem::path &path, const char *key,
                         int value) {
+  static std::mutex save_mutex;
+  const std::lock_guard lock(save_mutex);
   auto values = ReadSettings(path);
   values[key] = std::to_string(value);
   auto temporary = path;
   temporary += ".tmp";
   try {
-    std::filesystem::create_directories(path.parent_path());
+    if (!path.parent_path().empty())
+      std::filesystem::create_directories(path.parent_path());
     std::ofstream file(temporary, std::ios::trunc);
     for (const auto &[name, text] : values)
       file << name << '=' << text << '\n';

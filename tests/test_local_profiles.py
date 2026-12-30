@@ -31,8 +31,10 @@ class LocalProfiles(unittest.TestCase):
             for module in lib.parent.glob("*.so*"):
                 (work / module.name).symlink_to(module)
             exe = work / "profile-test"
+            # Match the native Linux SDK's guest address translation on large-page hosts.
+            offset_in_code = int(os.sysconf("SC_PAGE_SIZE") > 4096)
             subprocess.run([
-                "clang++", "-std=c++23", "-DREX_PHYSICAL_OFFSET_IN_CODE=0", "-I", INCLUDE,
+                "clang++", "-std=c++23", f"-DREX_PHYSICAL_OFFSET_IN_CODE={offset_in_code}", "-I", INCLUDE,
                 "-I", SDK / "source/src", Path(__file__).with_name("local_profiles.cpp").resolve(),
                 "-L", lib.parent, "-lrexcodegen", "-lrexshadergen", "-lrexxenos", "-lrexapp",
                 "-lrexkernel", "-lrexppc", "-ldisasm", "-lxxhash", "-lrexbase", "-lrexxam",

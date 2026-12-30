@@ -6,8 +6,14 @@ use crate::message::{msg, Message};
 use std::path::PathBuf;
 
 fn save_root(host: &Host, settings: &Settings, id: &str) -> Result<PathBuf, Message> {
-    let build: Build =
-        host.builds.lock().unwrap().iter().find(|b| b.id == id).cloned().ok_or(msg!("err.launch.noBuild"))?;
+    let build: Build = host
+        .builds
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|b| b.id == id)
+        .cloned()
+        .ok_or(msg!("err.launch.noBuild"))?;
     Ok(game::folders_for(&build, settings, &host.defaults).1)
 }
 

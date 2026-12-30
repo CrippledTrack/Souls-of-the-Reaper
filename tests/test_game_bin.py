@@ -40,22 +40,24 @@ class GameBinTests(unittest.TestCase):
         self.assertNotEqual(x64, arm)
 
     def test_windows_and_mac_shadow_runtime(self):
-        for system, arch, exe, runtime, tools in [
-            ("win32", "windows-x64", "diablo3-shadow.exe", "rexapp.dll",
+        for system, machine, arch, exe, runtime, tools in [
+            ("win32", "AMD64", "windows-x64", "diablo3-shadow.exe", ["rexapp.dll", "SDL3.dll"],
              ["XenosRecomp.exe", "dxcompiler.dll", "dxil.dll", "shader_common.h"]),
-            ("darwin", "macos-arm64", "diablo3-shadow", "vulkan/lib/libMoltenVK.dylib",
+            ("darwin", "arm64", "macos-arm64", "diablo3-shadow", ["vulkan/lib/libMoltenVK.dylib"],
              ["XenosRecomp", "libdxcompiler.dylib", "shader_common.h"]),
         ]:
-            with patch.object(sys, "platform", system), patch("platform.machine", return_value="arm64"):
+            with patch.object(sys, "platform", system), patch("platform.machine", return_value=machine):
                 (self.host / "diablo3.exe").touch()
-                (self.host / runtime).parent.mkdir(parents=True, exist_ok=True)
-                (self.host / runtime).touch()
+                for item in runtime:
+                    (self.host / item).parent.mkdir(parents=True, exist_ok=True)
+                    (self.host / item).touch()
                 (self.host / "xenosrecomp").mkdir(exist_ok=True)
                 for name in tools:
                     (self.host / "xenosrecomp" / name).touch()
                 game_bin.stage(self.host, self.game, "native", True, "shadow")
                 folder = self.game / "bin" / arch
-                self.assertTrue((folder / runtime).is_file())
+                for item in runtime:
+                    self.assertTrue((folder / item).is_file())
                 for update in (False, True):
                     self.assertEqual(game_bin.find(self.game, update, "shadow"), folder / exe)
                 (folder / "xenosrecomp" / tools[1]).unlink()

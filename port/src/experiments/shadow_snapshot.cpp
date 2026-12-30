@@ -10,6 +10,7 @@
 #include "stock/settings.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace d3::shadow {
@@ -29,6 +30,7 @@ constexpr uint32_t kPixelShader = 13068;
 constexpr uint32_t kVertexShader = 13072;
 
 constexpr uint32_t kMaxVertices = 1u << 20;
+constexpr uint32_t kMaxIndices = 1u << 22;
 
 uint32_t Be32(const uint8_t *base, uint32_t address) {
   const uint8_t *p = base + address;
@@ -280,7 +282,7 @@ void SnapshotBuilder::RecordDraw(const uint8_t *base, uint32_t device, uint32_t 
 
   // Indices.
   PhaseTimer timer{0};
-  if (index_count == 0)
+  if (index_count == 0 || index_count > kMaxIndices)
     return skip("no vertices");
   std::vector<uint32_t> indices(index_count);
   uint32_t lowest = UINT32_MAX, highest = 0;
@@ -404,12 +406,13 @@ void SnapshotBuilder::RecordDraw(const uint8_t *base, uint32_t device, uint32_t 
   timer.Next(2);
   draw.constants = uint32_t(frame.constants.size());
   frame.constants.resize(frame.constants.size() + kConstantsPerDraw);
-  // Bulk copy and byte swap (vectorised by the compiler).
+  // Bulk copy and byte swap without violating strict aliasing.
   auto copy_swapped = [&](uint32_t address, std::array<float, 4> *to) {
-    uint32_t *words = reinterpret_cast<uint32_t *>(to);
-    std::memcpy(words, base + address, 256 * 16);
-    for (uint32_t w = 0; w < 256 * 4; ++w)
-      words[w] = __builtin_bswap32(words[w]);
+    uint32_t words[256 * 4];
+    std::memcpy(words, base + address, sizeof(words));
+    for (uint32_t &word : words)
+      word = std::byteswap(word);
+    std::memcpy(to, words, sizeof(words));
   };
   copy_swapped(device + kVertexConstants, &frame.constants[draw.constants]);
   copy_swapped(device + kPixelConstants, &frame.constants[draw.constants + 256]);
@@ -476,10 +479,14 @@ void SnapshotBuilder::RecordResolve(const uint8_t *base, uint32_t device, uint32
   textures_.EndFrame();
   for (SlotMemo &memo : slot_memo_)
     memo.valid = false;
-  auto [it, added] = textures_.resolve_targets.emplace(
-      physical, uint32_t(textures_.resolve_targets.size()));
-  if (it->second >= kResolveSlots)
-    return;
+  auto it = textures_.resolve_targets.find(physical);
+  if (it == textures_.resolve_targets.end()) {
+    if (textures_.resolve_targets.size() >= kResolveSlots)
+      return;
+    it = textures_.resolve_targets
+             .emplace(physical, uint32_t(textures_.resolve_targets.size()))
+             .first;
+  }
   ResolveRecord r;
   r.before_draw = uint32_t(frame_->draws.size());
   r.sequence = frame_->next_sequence++;

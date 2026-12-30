@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <fstream>
 #include <string>
 #include <thread>
 
@@ -37,27 +38,33 @@ void PutBe32(std::vector<uint8_t> &out, uint32_t v) {
   out.push_back(uint8_t(v));
 }
 
-void Chunk(FILE *file, const char type[4], const std::vector<uint8_t> &data) {
+void Chunk(std::ofstream &file, const char type[4], const std::vector<uint8_t> &data) {
   std::vector<uint8_t> header;
   PutBe32(header, uint32_t(data.size()));
   header.insert(header.end(), type, type + 4);
-  std::fwrite(header.data(), 1, header.size(), file);
+  file.write(reinterpret_cast<const char *>(header.data()),
+             static_cast<std::streamsize>(header.size()));
   if (!data.empty())
-    std::fwrite(data.data(), 1, data.size(), file);
+    file.write(reinterpret_cast<const char *>(data.data()),
+               static_cast<std::streamsize>(data.size()));
   uint32_t crc = Crc32(reinterpret_cast<const uint8_t *>(type), 4);
   crc = Crc32(data.data(), data.size(), crc);
   std::vector<uint8_t> tail;
   PutBe32(tail, crc);
-  std::fwrite(tail.data(), 1, tail.size(), file);
+  file.write(reinterpret_cast<const char *>(tail.data()),
+             static_cast<std::streamsize>(tail.size()));
 }
 
 // RGB PNG with "stored" (uncompressed) DEFLATE blocks: no zlib needed, large but simple.
 bool WritePng(const std::filesystem::path &path, const Image &image) {
-  FILE *file = std::fopen(path.string().c_str(), "wb");
+  const size_t required = size_t(image.width) * size_t(image.height) * 4;
+  if (image.width == 0 || image.height == 0 || image.rgba.size() < required)
+    return false;
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
   if (!file)
     return false;
   static const uint8_t signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-  std::fwrite(signature, 1, 8, file);
+  file.write(reinterpret_cast<const char *>(signature), sizeof(signature));
   std::vector<uint8_t> ihdr;
   PutBe32(ihdr, image.width);
   PutBe32(ihdr, image.height);
@@ -95,8 +102,8 @@ bool WritePng(const std::filesystem::path &path, const Image &image) {
   PutBe32(z, (b << 16) | a);
   Chunk(file, "IDAT", z);
   Chunk(file, "IEND", {});
-  std::fclose(file);
-  return true;
+  file.close();
+  return static_cast<bool>(file);
 }
 
 // Box-filtered resample (the Vulkan picture may be drawn at another resolution).

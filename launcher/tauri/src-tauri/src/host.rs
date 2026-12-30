@@ -134,7 +134,9 @@ pub(crate) fn load_settings(path: &Path) -> Settings {
 }
 
 pub(crate) fn write_settings(path: &Path, settings: &Settings) -> Result<(), String> {
-    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     let data = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
     fs::write(path, data).map_err(|e| e.to_string())
 }

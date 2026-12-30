@@ -33,7 +33,11 @@ D3_HOOK(D3_FN_DISPLAY_MODE) {
   const uint32_t out = ctx.r4.u32;
   D3_ORIGINAL(D3_FN_DISPLAY_MODE)(ctx, base);
 
+  if (!out)
+    return;
   const uint32_t mode = REX_LOAD_U32(out);
+  if (!mode)
+    return;
   const uint32_t width = REX_LOAD_U32(mode + 32);
   const uint32_t height = REX_LOAD_U32(mode + 36);
   const float aspect = std::bit_cast<float>(REX_LOAD_U32(mode + 48));

@@ -24,9 +24,9 @@ def main():
     parser.add_argument("--title-update", choices=["usa"], help="Build the verified USA update executable separately")
     parser.add_argument("--basic", "--no-extra-features", action="store_true",
                         help="Build without optional PC features or Shadow")
-    parser.add_argument("--shadow", action="store_true", help="Build the experimental RexGlue 0.16 Vulkan host")
-    parser.add_argument("--codegen-only", action="store_true", help="Only generate the 0.16 SDK guest sources")
-    parser.add_argument("--regenerate", action="store_true", help="Force RexGlue 0.16.0 codegen")
+    parser.add_argument("--shadow", action="store_true", help="Build the experimental Shadow Vulkan host")
+    parser.add_argument("--codegen-only", action="store_true", help="Only generate the SDK guest sources")
+    parser.add_argument("--regenerate", action="store_true", help="Force SDK codegen")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--cmake", default="cmake")
     args = parser.parse_args()

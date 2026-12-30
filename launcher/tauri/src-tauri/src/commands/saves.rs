@@ -13,7 +13,13 @@ pub struct SaveOffer {
 }
 
 fn find_build(host: &Host, id: &str) -> Result<Build, Message> {
-    host.builds.lock().unwrap().iter().find(|b| b.id == id).cloned().ok_or(msg!("err.launch.noBuild"))
+    host.builds
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|b| b.id == id)
+        .cloned()
+        .ok_or(msg!("err.launch.noBuild"))
 }
 
 /// Whether to ask before launching `build`: a Development build whose own save

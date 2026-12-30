@@ -47,7 +47,12 @@ pub fn open_external(url: String) -> Result<(), Message> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
+        .map(|mut child| {
+            // Reap the helper so xdg-open / open does not remain a zombie on Unix.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
         .map_err(|e| msg!("err.window.openLink", detail = e))
 }
 

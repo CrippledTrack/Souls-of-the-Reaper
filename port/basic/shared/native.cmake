@@ -29,7 +29,7 @@ foreach(variant base update)
     list(APPEND ${variant}_sources "${split}/${variant}/operands.cpp")
 endforeach()
 add_custom_command(OUTPUT "${script}" ${common_sources} ${base_sources} ${update_sources}
-    COMMAND Python3::Interpreter "${generator}" "${generated}" "${split}" --native
+    COMMAND Python3::Interpreter "${generator}" "${generated}" "${split}" --native "${CMAKE_SYSTEM_NAME}"
     DEPENDS "${generator}" ${inputs} ${GENERATED_SOURCES}
     COMMENT "Pairing SDK-native Base and Update functions" VERBATIM)
 # Give the split command a consumer independent of the metadata PCH.
@@ -65,7 +65,7 @@ function(link_native_guest target)
     endif()
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${script}")
     if(WIN32)
-        target_link_options(${target} PRIVATE "-Wl,@${script}")
+        target_link_options(${target} PRIVATE "LINKER:@${script}")
     else()
         target_link_options(${target} PRIVATE "LINKER:${alias_option},${script}")
     endif()

@@ -97,11 +97,16 @@ void Save(const Pending &shader, bool convert) {
   const fs::path path = xenos_dir / (Name(shader.vertex, shader.hash) + ".bin");
   std::error_code ec;
   if (!fs::exists(path, ec)) {
-    const fs::path tmp = path.string() + ".tmp";
-    if (FILE *file = std::fopen(tmp.string().c_str(), "wb")) {
-      std::fwrite(shader.container.data(), 1, shader.container.size(), file);
-      std::fclose(file);
+    fs::path tmp = path;
+    tmp += ".tmp";
+    std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+    file.write(reinterpret_cast<const char *>(shader.container.data()),
+               static_cast<std::streamsize>(shader.container.size()));
+    file.close();
+    if (file) {
       fs::rename(tmp, path, ec);
+    } else {
+      fs::remove(tmp, ec);
     }
   }
   last_new_shader = std::chrono::steady_clock::now();
@@ -113,7 +118,12 @@ void Save(const Pending &shader, bool convert) {
 // converter means different (hopefully fixed) output, so the SPIR-V is rebuilt.
 std::string Fingerprint() {
   std::string text;
-  for (const fs::path &p : {tool, header}) {
+  const fs::path inputs[] = {tool, header,
+#ifdef _WIN32
+                             tool.parent_path() / "dxcompiler.dll",
+#endif
+  };
+  for (const fs::path &p : inputs) {
     std::error_code ec;
     const auto size = fs::file_size(p, ec);
     // long long: libc++'s file clock counts in 128-bit integers, which to_string lacks.
@@ -155,8 +165,15 @@ bool RunConverter(const fs::path &list) {
     return false;
   }
   WaitForSingleObject(process.hProcess, INFINITE);
+  DWORD exit_code = 0;
+  const bool got_code = GetExitCodeProcess(process.hProcess, &exit_code) != 0;
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
+  if (got_code && (exit_code == 0xC0000135u || exit_code == 0xC000007Bu)) {
+    REXLOG_ERROR("shadow_shaders: {} failed to load (status 0x{:08x}); check dxcompiler.dll",
+                 tool.string(), exit_code);
+    return false;
+  }
   return true;
 #else
   // posix_spawn rather than fork: the game's threads keep running. The converter finds
@@ -314,6 +331,17 @@ void Stop() {
     if (t.joinable())
       t.join();
   workers.clear();
+  std::lock_guard lock(mutex);
+  started = false;
+  stopping = false;
+  scanned = false;
+  queue.clear();
+  queued.clear();
+  attempts.clear();
+  in_flight = 0;
+  converted = 0;
+  failed = 0;
+  last_new_shader = {};
 }
 
 void OnShaderCreated(bool vertex, uint64_t header_hash, std::vector<uint8_t> container) {

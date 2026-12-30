@@ -34,7 +34,8 @@ static FETCH: Mutex<()> = Mutex::new(());
 
 /// Where the sources for `commit` live below `base`.
 pub fn managed_root(base: &Path, commit: &str) -> PathBuf {
-    base.join("sources").join(&commit[..commit.len().min(FOLDER_COMMIT_LEN)])
+    let prefix: String = commit.chars().take(FOLDER_COMMIT_LEN).collect();
+    base.join("sources").join(prefix)
 }
 
 /// Folders named after the full commit id, which earlier launchers created.
@@ -143,14 +144,14 @@ fn run(program: &Path, args: &[&str], dir: &Path, log: &dyn Fn(&str), cancelled:
     let status = loop {
         match child.try_wait() {
             Ok(None) if cancelled() => {
-                tools::kill_tree(child.id());
-                let _ = child.wait();
+                tools::kill_and_wait(&mut child);
                 break None;
             }
             Ok(None) => std::thread::sleep(POLL),
             Ok(Some(status)) => break Some(status),
             Err(e) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err(format!("{}: {e}", program.display()));
             }
         }

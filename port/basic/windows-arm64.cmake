@@ -1,0 +1,16 @@
+# Linux-hosted Clang targeting Microsoft's ARM64 ABI. msvc-wine supplies INCLUDE and LIB.
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR ARM64)
+set(CMAKE_C_COMPILER clang)
+set(CMAKE_CXX_COMPILER clang++)
+set(CMAKE_C_COMPILER_TARGET aarch64-pc-windows-msvc)
+set(CMAKE_CXX_COMPILER_TARGET aarch64-pc-windows-msvc)
+set(CMAKE_RC_COMPILER llvm-rc)
+set(CMAKE_MT llvm-mt)
+set(CMAKE_LINKER lld-link)
+set(CMAKE_AR llvm-ar)
+set(CMAKE_C_FLAGS_INIT "-march=armv8-a")
+set(CMAKE_CXX_FLAGS_INIT "-march=armv8-a")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+# FFmpeg compiles preprocessed ARM assembly separately from its C sources.
+set(CMAKE_ASM_COMPILER_TARGET aarch64-pc-windows-msvc)

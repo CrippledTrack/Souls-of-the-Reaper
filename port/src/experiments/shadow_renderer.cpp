@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <thread>
 #include <vector>
 
@@ -765,7 +766,8 @@ class Renderer {
     }
     dfn_.vkEndCommandBuffer(cmd);
 
-    const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    const VkPipelineStageFlags wait_stage =
+        VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.waitSemaphoreCount = 1;
     submit.pWaitSemaphores = &frame.image_ready;
@@ -851,11 +853,16 @@ class Renderer {
                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (alloc.memoryTypeIndex == UINT32_MAX ||
-        dfn_.vkAllocateMemory(device_, &alloc, nullptr, &out.memory) != VK_SUCCESS)
+        dfn_.vkAllocateMemory(device_, &alloc, nullptr, &out.memory) != VK_SUCCESS) {
+      DestroyBuffer(out);
       return false;
+    }
     dfn_.vkBindBufferMemory(device_, out.buffer, out.memory, 0);
     void *mapped = nullptr;
-    dfn_.vkMapMemory(device_, out.memory, 0, size, 0, &mapped);
+    if (dfn_.vkMapMemory(device_, out.memory, 0, size, 0, &mapped) != VK_SUCCESS) {
+      DestroyBuffer(out);
+      return false;
+    }
     out.mapped = static_cast<uint8_t *>(mapped);
     VkBufferDeviceAddressInfo address{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     address.buffer = out.buffer;
@@ -895,15 +902,21 @@ class Renderer {
     alloc.memoryTypeIndex =
         MemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (alloc.memoryTypeIndex == UINT32_MAX ||
-        dfn_.vkAllocateMemory(device_, &alloc, nullptr, &out.memory) != VK_SUCCESS)
+        dfn_.vkAllocateMemory(device_, &alloc, nullptr, &out.memory) != VK_SUCCESS) {
+      DestroyImage(out);
       return false;
+    }
     dfn_.vkBindImageMemory(device_, out.image, out.memory, 0);
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     view.image = out.image;
     view.viewType = view_type;
     view.format = format;
     view.subresourceRange = {aspect, 0, 1, 0, layers};
-    return dfn_.vkCreateImageView(device_, &view, nullptr, &out.view) == VK_SUCCESS;
+    if (dfn_.vkCreateImageView(device_, &view, nullptr, &out.view) != VK_SUCCESS) {
+      DestroyImage(out);
+      return false;
+    }
+    return true;
   }
 
   void DestroyImage(Image &image) {
@@ -1076,18 +1089,22 @@ class Renderer {
       const uint32_t *w = &code[i];
       switch (op) {
         case 5:  // OpName
-          names[w[1]] = reinterpret_cast<const char *>(&w[2]);
+          if (count >= 3) {
+            const char *s = reinterpret_cast<const char *>(&w[2]);
+            const size_t max_len = size_t(count - 2) * sizeof(uint32_t);
+            names[w[1]] = std::string(s, strnlen(s, max_len));
+          }
           break;
         case 71:  // OpDecorate <id> Location <n>
           if (count >= 4 && w[2] == 30)
             locations[w[1]] = w[3];
           break;
-        case 21: scalar_kind[w[1]] = 1; break;  // OpTypeInt
-        case 22: scalar_kind[w[1]] = 2; break;  // OpTypeFloat
-        case 23: component[w[1]] = w[2]; break;  // OpTypeVector
-        case 32: pointee[w[1]] = w[3]; break;    // OpTypePointer
+        case 21: if (count >= 2) scalar_kind[w[1]] = 1; break;  // OpTypeInt
+        case 22: if (count >= 2) scalar_kind[w[1]] = 2; break;  // OpTypeFloat
+        case 23: if (count >= 3) component[w[1]] = w[2]; break;  // OpTypeVector
+        case 32: if (count >= 4) pointee[w[1]] = w[3]; break;    // OpTypePointer
         case 59:  // OpVariable <type> <id> <storage class>
-          if (w[3] == 1)  // Input
+          if (count >= 4 && w[3] == 1)  // Input
             variables[w[2]] = w[1];
           break;
       }
@@ -1144,6 +1161,8 @@ class Renderer {
       return nullptr;
     }
     std::vector<char> bytes((std::istreambuf_iterator<char>(file)), {});
+    if (bytes.empty() || bytes.size() % 4 != 0)
+      return nullptr;
     std::vector<uint32_t> code(bytes.size() / 4);
     std::memcpy(code.data(), bytes.data(), code.size() * 4);
     VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -1502,6 +1521,22 @@ class Renderer {
     dfn_.vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
   }
 
+  void ResetTextureDescriptor(uint32_t set, uint32_t slot) {
+    if (set >= 3 || slot == 0 || slot >= kDescriptorSlots[set])
+      return;
+    const VkImageView placeholder =
+        set == 0 ? white_2d_.view : set == 1 ? white_3d_.view : white_cube_.view;
+    VkDescriptorImageInfo info{VK_NULL_HANDLE, placeholder,
+                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = sets_[set];
+    write.dstArrayElement = slot;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &info;
+    dfn_.vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+  }
+
   // Creates the images announced so far and copies their data, within the frame's budget.
   void ProcessUploads(VkCommandBuffer cmd, Frame &frame, FrameRecord &guest) {
     for (const SamplerDesc &desc : guest.new_samplers)
@@ -1510,6 +1545,9 @@ class Renderer {
     for (uint16_t id : guest.freed_textures) {
       if (Image *image = TextureImage(id))
         DestroyImage(*image);
+      const bool volume = id & kTexture3DBit;
+      const bool cube = !volume && (id & kTextureCubeBit);
+      ResetTextureDescriptor(volume ? 1 : cube ? 2 : 0, id & (volume ? 0x7FFF : 0x3FFF));
       textures_ready_.erase(id);
       texture_shapes_.erase(id);
       texture_last_submit_.erase(id);
@@ -1553,13 +1591,19 @@ class Renderer {
           used != texture_last_submit_.end() && used->second + 1 >= submit_counter_)
         dfn_.vkQueueWaitIdle(queue_);
       if (auto old = texture_shapes_.find(upload.id);
-          old == texture_shapes_.end() || old->second != shape)
+          old == texture_shapes_.end() || old->second != shape) {
         DestroyImage(image);
+        textures_ready_.erase(upload.id);
+        ResetTextureDescriptor(set, slot);
+      }
     }
     texture_shapes_[upload.id] = shape;
     const bool reuse = image.image != VK_NULL_HANDLE;
-    if (!reuse && !CreateTextureImage(upload, format, volume, cube, image))
+    if (!reuse && !CreateTextureImage(upload, format, volume, cube, image)) {
+      textures_ready_.erase(upload.id);
+      ResetTextureDescriptor(set, slot);
       return;
+    }
     UploadTextureData(cmd, frame, upload, staging, image, volume, cube, reuse);
   }
 
@@ -2094,7 +2138,7 @@ class Renderer {
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &info;
     dfn_.vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-    overlay_uploads_.push_back({&out, source.width, source.height, source.rgba});
+    overlay_uploads_.push_back({source.id, out.image.image, source.width, source.height, source.rgba});
     return true;
   }
 
@@ -2203,9 +2247,17 @@ class Renderer {
     std::vector<overlay::Texture> created;
     std::vector<uint32_t> released;
     overlay::TakeTextureChanges(created, released);
-    for (const overlay::Texture &t : created)
-      CreateOverlayTexture(t, overlay_textures_[t.id]);
+    for (const overlay::Texture &t : created) {
+      auto &slot = overlay_textures_[t.id];
+      if (slot.image.image) {
+        overlay_retired_.emplace_back(block_clock_, slot);
+        slot = {};
+      }
+      std::erase_if(overlay_uploads_, [id = t.id](const OverlayUpload &u) { return u.id == id; });
+      CreateOverlayTexture(t, slot);
+    }
     for (uint32_t id : released) {
+      std::erase_if(overlay_uploads_, [id](const OverlayUpload &u) { return u.id == id; });
       if (auto it = overlay_textures_.find(id); it != overlay_textures_.end()) {
         overlay_retired_.emplace_back(block_clock_, it->second);
         overlay_textures_.erase(it);
@@ -2224,27 +2276,30 @@ class Renderer {
     // Pending texture uploads (outside rendering).
     if (!overlay_uploads_.empty()) {
       // Leave the colour attachment while copying.
-      for (const OverlayUpload &upload : overlay_uploads_) {
+      std::vector<OverlayUpload> remaining;
+      for (OverlayUpload &upload : overlay_uploads_) {
         const VkDeviceSize bytes = VkDeviceSize(upload.width) * upload.height * 4;
         const VkDeviceSize at = Reserve(frame.arena, bytes, 16);
-        if (at == VK_WHOLE_SIZE)
+        if (at == VK_WHOLE_SIZE) {
+          remaining.push_back(std::move(upload));
           continue;
+        }
         std::memcpy(frame.arena.mapped + at, upload.rgba.data(), bytes);
-        Barrier(cmd, upload.target->image.image, VK_IMAGE_LAYOUT_UNDEFINED,
+        Barrier(cmd, upload.image, VK_IMAGE_LAYOUT_UNDEFINED,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkBufferImageCopy copy{};
         copy.bufferOffset = at;
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {upload.width, upload.height, 1};
-        dfn_.vkCmdCopyBufferToImage(cmd, frame.arena.buffer, upload.target->image.image,
+        dfn_.vkCmdCopyBufferToImage(cmd, frame.arena.buffer, upload.image,
                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        Barrier(cmd, upload.target->image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        Barrier(cmd, upload.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
       }
-      overlay_uploads_.clear();
+      overlay_uploads_ = std::move(remaining);
     }
     if (!has_draws)
       return;
@@ -2914,7 +2969,8 @@ class Renderer {
   std::chrono::steady_clock::time_point last_capture_ = std::chrono::steady_clock::now();
   static constexpr uint32_t kOverlayTextures = 256;
   struct OverlayUpload {
-    OverlayTexture *target;
+    uint32_t id = 0;
+    VkImage image = VK_NULL_HANDLE;
     uint32_t width, height;
     std::vector<uint8_t> rgba;
   };
@@ -2957,9 +3013,10 @@ class Renderer {
 
 std::unique_ptr<Renderer> renderer;
 std::atomic<Renderer *> active{nullptr};
-SnapshotBuilder snapshot;  // game render thread only
+SnapshotBuilder snapshot;  // game render thread only (reset under exclusive active_mutex)
 uint64_t guest_frames = 0;
 uint64_t capture_ns = 0;   // game thread time in the capture hooks this frame
+std::shared_mutex active_mutex;
 
 // Adds the time spent in its scope to capture_ns (game thread only).
 struct CaptureTimer {
@@ -3002,21 +3059,34 @@ void Initialize() {
   compare_dir = REXCVAR_GET(shadow_compare_dir).empty()
                     ? root / "shadow_compare" : std::filesystem::path(REXCVAR_GET(shadow_compare_dir));
   shaders::Start(root / "shader_cache");
-  renderer = std::make_unique<Renderer>();
-  renderer->Start();
-  active = renderer.get();
+  auto created = std::make_unique<Renderer>();
+  created->Start();
+  {
+    std::unique_lock lock(active_mutex);
+    renderer = std::move(created);
+    active.store(renderer.get(), std::memory_order_release);
+  }
 }
 
 void Shutdown() {
   taken_over = false;
-  active = nullptr;
-  renderer.reset();
+  std::unique_ptr<Renderer> old;
+  {
+    std::unique_lock lock(active_mutex);
+    active.store(nullptr, std::memory_order_release);
+    old = std::move(renderer);
+    snapshot = SnapshotBuilder{};
+    guest_frames = 0;
+    capture_ns = 0;
+  }
+  old.reset();
   shaders::Stop();
   stock::CloseWindow();
 }
 
 void OnGuestDraw(const uint8_t *base, uint32_t device, uint32_t primitive, uint32_t base_vertex,
                  uint32_t start_index, uint32_t index_count) {
+  std::shared_lock lock(active_mutex);
   if (active.load(std::memory_order_acquire)) {
     CaptureTimer timer;
     snapshot.RecordIndexedDraw(base, device, primitive, base_vertex, start_index, index_count);
@@ -3032,6 +3102,7 @@ void OnGuestAutoIndexDraw(const uint8_t *base, uint32_t device, uint32_t primiti
     REXLOG_INFO("shadow_renderer: non-indexed draws of primitive type {} (first: {} vertices)",
                 primitive, vertex_count);
   }
+  std::shared_lock lock(active_mutex);
   if (active.load(std::memory_order_acquire)) {
     CaptureTimer timer;
     snapshot.RecordAutoIndexDraw(base, device, primitive, start_vertex, vertex_count);
@@ -3039,17 +3110,20 @@ void OnGuestAutoIndexDraw(const uint8_t *base, uint32_t device, uint32_t primiti
 }
 
 void OnGuestResolve(const uint8_t *base, const PPCContext &ctx) {
+  std::shared_lock lock(active_mutex);
   if (active.load(std::memory_order_acquire))
     snapshot.RecordResolve(base, ctx.r3.u32, ctx.r4.u32, ctx.r6.u32);
 }
 
 void OnGuestClear(const uint8_t *base, const PPCContext &ctx) {
   // (device, rect count, rects, flags, colour, z in f1, stencil)
+  std::shared_lock lock(active_mutex);
   if (active.load(std::memory_order_acquire))
     snapshot.RecordClear(base, ctx.r3.u32, ctx.r6.u32, ctx.r7.u32, float(ctx.f1.f64), ctx.r8.u32);
 }
 
 void OnGuestPresent() {
+  std::shared_lock lock(active_mutex);
   Renderer *r = active.load(std::memory_order_acquire);
   if (!r)
     return;

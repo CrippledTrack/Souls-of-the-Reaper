@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify and stage the USA update separately from the unmodified disc."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -8,8 +9,10 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
-import tempfile
+import sys
+import uuid
 
+import sdk_patches
 from title_updates import DISC_SHA256, USA_UPDATE_SHA256
 
 USA_UPDATE_PACKAGE_SHA256 = "faf9feaa28e75035e61a960231d2c27f0bed3b7676db65747fa25352f19bddf3"
@@ -92,6 +95,17 @@ def write_record(target, manifest, patched_hash):
     (target / "applied-update-manifest.json").write_text(json.dumps(record, indent=2) + "\n")
 
 
+@contextmanager
+def _staging_dir(parent):
+    # Avoid tempfile.TemporaryDirectory on Windows (Python 3.13+ creator-only ACLs).
+    directory = parent / (".update-" + uuid.uuid4().hex)
+    directory.mkdir(mode=0o777 if sys.platform == "win32" else 0o700)
+    try:
+        yield directory
+    finally:
+        sdk_patches.remove_tree(directory)
+
+
 def stage_overlay(base_dir, update_dir, patcher):
     """Add `<base>/update` (patched executable and update CPKs, about 27 MB) beside the disc.
 
@@ -101,8 +115,8 @@ def stage_overlay(base_dir, update_dir, patcher):
     if output.exists():
         raise ValueError(f"{output} already exists; move it aside first")
     manifest, entries = verified_update(base_dir, update_dir)
-    with tempfile.TemporaryDirectory(prefix="update-", dir=base_dir) as directory:
-        staged = Path(directory) / "update"
+    with _staging_dir(base_dir) as directory:
+        staged = directory / "update"
         (staged / "CPKs").mkdir(parents=True)
         patched_hash = apply_patch(base_dir, update_dir, patcher, staged / "Default.xex")
         for entry in entries:
@@ -119,8 +133,7 @@ def stage(base_dir, update_dir, output, patcher):
         raise ValueError("Output already exists; choose a new staging directory")
     manifest, entries = verified_update(base_dir, update_dir)
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="update-", dir=output.parent) as directory:
-        work = Path(directory)
+    with _staging_dir(output.parent) as work:
         patched = work / "Default.xex"
         patched_hash = apply_patch(base_dir, update_dir, patcher, patched)
         staged = work / "disc"

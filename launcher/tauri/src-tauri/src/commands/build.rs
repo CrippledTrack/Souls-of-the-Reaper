@@ -149,8 +149,7 @@ pub async fn start_build(
         .spawn()
         .map_err(|e| msg!("err.build.python", detail = e))?;
     if !claim.started(child.id()) {
-        tools::kill_tree(child.id());
-        let _ = child.wait();
+        tools::kill_and_wait(&mut child);
         return Err(cancelled());
     }
     let tail = Arc::new(Mutex::new(VecDeque::new()));
@@ -173,18 +172,18 @@ pub async fn start_build(
         return Err(cancelled());
     }
     if !status?.success() {
-        let tail = tail.lock().unwrap();
+        let tail = tail.lock().unwrap_or_else(|e| e.into_inner());
         // The script's own reason (its output, shown as written), else its last line.
         let reason = tail.iter().rev().find(|l| l.starts_with("Build failed:")).or(tail.back()).cloned();
         return Err(reason.map_or_else(|| msg!("err.build.failed"), Message::from));
     }
     let mut builds = host.discover();
+    game::prefer_staged(&mut builds, host.platform, &settings, &host.defaults);
     if request.shadow {
         game::prefer_shadow_output(&mut builds, host.platform, &repo, &request.variants,
             request.channel == crate::host::DEVELOPMENT);
     }
-    game::prefer_staged(&mut builds, host.platform, &settings, &host.defaults);
-    *host.builds.lock().unwrap() = builds.clone();
+    *host.builds.lock().unwrap_or_else(|e| e.into_inner()) = builds.clone();
     Ok(builds)
 }
 
@@ -224,6 +223,7 @@ pub async fn install_tools(
     app: tauri::AppHandle,
     host: tauri::State<'_, Host>,
     cmake: String,
+    channel: Option<String>,
 ) -> Result<tools::ToolReport, Message> {
     if host.platform != Platform::Windows {
         return Err(msg!("err.tools.windowsOnly"));
@@ -281,7 +281,7 @@ pub async fn install_tools(
     if !failed.is_empty() {
         let _ = app.emit("build-output", format!("winget did not finish cleanly for: {}.", failed.join(", ")));
     }
-    check_build_tools(host, cmake_choice, None).await
+    check_build_tools(host, cmake_choice, channel).await
 }
 
 #[tauri::command]

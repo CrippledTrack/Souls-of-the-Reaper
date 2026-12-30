@@ -1,5 +1,5 @@
 #include "pc_startup.h"
-#ifdef SOULS_SHADOW_016
+#ifdef SOULS_SHADOW
 #include "experiments/shadow_renderer.h"
 #include "experiments/shadow_shaders.h"
 #endif
@@ -91,7 +91,7 @@ void UpdatePC() {
   uint32_t width = video.width * gpu.resolution_scale_x.Get();
   uint32_t height = video.height * gpu.resolution_scale_y.Get();
   auto driver = graphics.GetDriverName();
-#ifdef SOULS_SHADOW_016
+#ifdef SOULS_SHADOW
   if (shadow::HasTakenOver()) {
     driver = "Shadow Vulkan";
     shadow::RenderSize(&width, &height);

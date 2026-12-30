@@ -84,6 +84,150 @@ The script prefers the launcher's existing save directory and retains its
 previous Documents folder fallback, including `diablo3-tu2`. Pass
 `-UserDataRoot` to choose a directory explicitly.
 
+## Cross-compile Windows x64 on Linux
+
+This experimental path uses Linux x86-64, Clang 22 or newer, LLD, LLVM's
+archive and resource tools, CMake 3.25+, Ninja, Git, Bash, Python 3 and Wine.
+Install `msitools` and `gcab` for SDK extraction. Start with the Base disc
+extracted in `game/`. Run these commands from the repository root.
+
+[msvc-wine](https://github.com/mstorsjo/msvc-wine) installs the Microsoft
+headers, libraries and FXC shader compiler. Review the Microsoft license when
+prompted. Keep these tools local and outside distributed game packages.
+
+```sh
+git clone https://github.com/mstorsjo/msvc-wine.git tools/msvc-wine
+git -C tools/msvc-wine checkout 38ecd7f1e1d8a0d247e68e1c35499ae089b4fe02
+python3 tools/msvc-wine/vsdownload.py --architecture x64 --dest tools/msvc
+mkdir -p port/out
+WINEPREFIX="$PWD/port/out/wine-fxc" tools/msvc-wine/install.sh tools/msvc
+```
+
+For an existing installation, set `SOTR_MSVC_ROOT` to the folder containing
+`bin/x64/msvcenv.sh`. Put CMake, Ninja, LLVM and Wine on PATH, then run
+
+```sh
+python3 scripts/build_client.py --target windows-x64 --basic --check
+python3 scripts/build_client.py --target windows-x64 --basic
+python3 scripts/run_wine.py --basic
+```
+
+The first build prepares the native Linux RexGlue tool for code generation
+and a separate Windows SDK in `tools/rex016-windows-x64/`. Clang and LLD
+cross-compile the game. Wine runs FXC for Direct3D shaders during the SDK build.
+The game executable is `game/bin/windows-x64/diablo3-base-basic.exe`. Keep
+its DLLs and build record together. Windows and Linux use separate build
+trees but share the generated sources, so finish one build before starting
+another.
+
+With the USA title update staged, build Normal and Extras together. One
+`game/bin/windows-x64/diablo3.exe` handles both titles and modes.
+Pass the build flags to the runner to require that exact executable even
+if you have also built individual titles.
+
+```sh
+python3 scripts/build_client.py --target windows-x64 --native-variants --shared-guest
+python3 scripts/run_wine.py --native-variants --shared-guest
+python3 scripts/run_wine.py --native-variants --shared-guest --extra-features
+python3 scripts/run_wine.py --native-variants --shared-guest --title-update usa
+python3 scripts/run_wine.py --native-variants --shared-guest --title-update usa --extra-features
+```
+
+### Shadow under Wine
+
+The combined Shadow build also needs `llvm-nm` and an x64 Windows Vulkan
+import library. CMake looks for Wine's `x86_64-windows/libvulkan-1.a` in
+standard system directories. Alternatively, point `VULKAN_SDK` at a Windows
+Vulkan SDK containing `Lib/vulkan-1.lib`.
+
+```sh
+python3 scripts/build_client.py --target windows-x64 --native-variants --shared-guest --shadow
+python3 scripts/run_wine.py --shadow --native-variants --shared-guest --keyboard
+python3 scripts/run_wine.py --shadow --native-variants --shared-guest --keyboard --title-update usa --extra-features
+```
+
+The first Shadow build prepares XenosRecomp in `port/out/xenosrecomp-windows-x64/`.
+Keep `game/bin/windows-x64/xenosrecomp/` beside `diablo3-shadow.exe`. It holds
+the Windows shader converter, both DXC libraries and `shader_common.h`.
+Shadow uses its own Vulkan presenter. On a fresh cache some draws may be
+missing while shaders convert. Check the log for `shadow_shaders: up to date`.
+
+### Experimental Windows ARM64 builds
+
+Use the same Linux x86-64 build host and msvc-wine checkout as above. Install
+the ARM64 libraries alongside x64 in a separate directory. The Windows SDK
+shader compiler runs on the build host.
+
+```sh
+python3 tools/msvc-wine/vsdownload.py --architecture x64 arm64 --dest tools/msvc-arm64
+mkdir -p port/out
+WINEPREFIX="$PWD/port/out/wine-fxc" tools/msvc-wine/install.sh tools/msvc-arm64
+python3 scripts/build_client.py --target windows-arm64 --basic --check
+python3 scripts/build_client.py --target windows-arm64 --basic
+```
+
+An existing `SOTR_MSVC_ROOT` must contain `bin/arm64/msvcenv.sh`. The build
+uses `tools/rex016-windows-arm64/` and applies the extra SDK patches under
+`patches/rexglue-016/windows-arm64/` only to the ARM64 cross-build workspace.
+With the USA update installed, build the combined Normal and Extras host or
+add `--shadow` to build the combined Shadow host. Both reuse the same guest
+objects.
+
+```sh
+python3 scripts/build_client.py --target windows-arm64 --native-variants --shared-guest
+python3 scripts/build_client.py --target windows-arm64 --native-variants --shared-guest --shadow
+```
+
+ARM64 Shadow uses `llvm-nm` and `llvm-dlltool` to route hooks and generate
+Vulkan imports from the SDK headers. The first converter build downloads
+[Microsoft DXC v1.10.2611](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.10.2611)
+and verifies its SHA-256. For offline builds, place `dxc_2026_11_26.zip` in
+`port/out/xenosrecomp-windows-arm64/` beforehand. The Windows SDK copy
+lacks SPIR-V support and the older bundled ARM64 compiler fails on some
+pixel shaders. Keep the staged `xenosrecomp/` folder beside `diablo3-shadow.exe`.
+
+On an ARM64 Linux test machine, keep `game/Default.xex`, `game/CPKs/` and
+the complete `game/bin/windows-arm64/` together. Copy `scripts/run_wine.py`,
+`scripts/cross_windows.py`, `scripts/game_bin.py` and `scripts/title_updates.py`
+into the same relative locations. With native ARM64 Wine on PATH, run
+`python3 scripts/run_wine.py --basic --keyboard`. The runner selects the
+Windows binary matching the Linux machine architecture. For Shadow, use
+
+```sh
+python3 scripts/run_wine.py --shadow --native-variants --shared-guest --keyboard
+```
+
+Add `--extra-features` for Extras or `--title-update usa` for the update.
+The latter requires the matching `game/update/` directory on the test machine.
+
+On the A18 Pro test system, the Linux kernel uses 16 KiB pages. Wine
+reports 4 KiB to the application, but it still needs aligned shared file
+mappings. The ARM64 patch uses RexGlue's in-code physical offset for the
+`0xE0000000` view. This allows the same Windows executable to run directly
+under native Wine without a 4 KiB VM. Native Windows ARM64 remains untested.
+
+To reproduce the local Wine runtime build on ARM64 Linux with Clang, LLD,
+LLVM, standard build tools and the X11, audio and Vulkan development files
+installed, run these commands in the test directory on the ARM machine.
+
+```sh
+git clone https://github.com/wine-mirror/wine.git wine
+git -C wine checkout 4b6832c74120862389b8a273a68a00efd1fbc288
+mkdir -p wine-build
+(cd wine-build && ../wine/configure --enable-win64 --prefix="$PWD/../wine-install" && make -j6 install-lib)
+PATH="$PWD/wine-install/bin:$PATH" python3 scripts/run_wine.py --basic --keyboard
+```
+
+### Wine test settings
+
+The Wine runner defaults to Vulkan. On hybrid graphics systems, use
+`--vulkan-device 1` if the second GPU in the RexGlue log drives the display.
+Add `--keyboard` for keyboard controller emulation with Space for A and
+Backspace for B. The runner keeps a separate Wine prefix, logs and test
+saves under `port/out/wine-game/`. Cleaning `port/out/` removes these saves.
+Pass `--user-root DIR` to override the save and log directory for a run.
+Testing under Wine does not validate native Windows drivers or the installer.
+
 ## Linux
 
 ### Game installations

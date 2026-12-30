@@ -117,7 +117,7 @@ class NativeVariantTests(unittest.TestCase):
                 flags = ["--shared-guest"] if shared else []
                 build_client.main(["--basic", "--native-variants", "--game-dir", str(self.game),
                                    "--game-dir-update", str(self.game), *flags])
-                publish.assert_called_once_with(basic.native_build_dir(shared), self.game, "native", shared, "basic")
+                publish.assert_called_once_with(basic.native_build_dir(shared), self.game, "native", shared, "basic", target=None)
                 configure, compile_ = run.call_args_list
                 self.assertIn("-DSOULS_NATIVE_VARIANTS=ON", configure.args)
                 self.assertIn("-DSOULS_SHARE_NATIVE=" + ("ON" if shared else "OFF"), configure.args)
@@ -161,12 +161,12 @@ class NativeVariantTests(unittest.TestCase):
                 flags = ["--shadow", "--game-dir", str(self.game)]
                 build_client.main(flags + ["--native-variants", "--shared-guest"])
                 paired = self.root / f"port/out/build/{prefix}-native-shared-016/shadow"
-                publish.assert_called_once_with(paired, self.game, "native", True, "shadow")
+                publish.assert_called_once_with(paired, self.game, "native", True, "shadow", target=None)
                 self.assertIn("-DSOULS_SHARE_NATIVE=ON", run.call_args_list[0].args)
                 self.assertFalse(any("fuse-ld" in str(x) for x in run.call_args_list[0].args))
                 build_client.main(flags + ["--variants", "update"])
                 single = self.root / f"port/out/build/{prefix}-basic-update-016/shadow"
-                publish.assert_called_with(single, self.game, "update", False, "shadow")
+                publish.assert_called_with(single, self.game, "update", False, "shadow", target=None)
                 self.assertIn("diablo3_shadow", run.call_args.args)
 
     def test_linux_arm64_toolchain_and_build_paths(self):
@@ -247,11 +247,11 @@ class NativeVariantTests(unittest.TestCase):
                 build_client.main(["--shadow", "--game-dir", str(self.game), *flags])
                 self.assertEqual(publish.call_count, 1 if native else 2)
                 configure, compile_ = run.call_args_list[-2:]
-                self.assertIn("-DSOULS_SHADOW_016=ON", configure.args)
+                self.assertIn("-DSOULS_SHADOW=ON", configure.args)
                 targets = compile_.args[compile_.args.index("--target") + 1:]
                 if native:
                     self.assertEqual(targets, ("diablo3_shadow",))
-                    stage.assert_called_once_with(basic.native_build_dir(shared) / "shadow")
+                    stage.assert_called_once_with(basic.native_build_dir(shared) / "shadow", cross=None)
                 else:
                     self.assertEqual(targets, ("shadow_base", "shadow_update"))
                     self.assertEqual(stage.call_count, 2)
@@ -265,5 +265,5 @@ class NativeVariantTests(unittest.TestCase):
                                               title_update="usa" if update else None)
                     host = (basic.native_build_dir(shared) if native else
                             basic.SHARED_BUILD / ("update" if update else "base")) / "shadow"
-                    stage.assert_any_call(host)
+                    stage.assert_any_call(host, cross=None)
                     self.assertEqual(Path(run_linux.launch_command(args, [])[0]), host / "diablo3")
