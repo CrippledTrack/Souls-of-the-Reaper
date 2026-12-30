@@ -5,7 +5,7 @@ use crate::host::{write_settings, Host};
 use crate::message::{msg, Message};
 use std::{
     fs,
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -79,7 +79,7 @@ pub async fn launch_game(
         settings.vulkan_device,
     )?;
     let executable = options.executable(&build)?;
-    let mut command = Command::new(executable);
+    let mut command = crate::appimage::command(executable);
     command.env_remove("SOTR_PROFILE").env_remove("SOTR_USERNAME");
     if game::system_link_instance().is_none() {
         if settings.profile == "ingame" {

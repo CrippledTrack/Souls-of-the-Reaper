@@ -1,6 +1,6 @@
 //! Window controls, file pickers and external links.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use crate::message::{msg, Message};
 use tauri_plugin_dialog::DialogExt;
 
@@ -33,13 +33,13 @@ pub fn open_external(url: String) -> Result<(), Message> {
     }
     let mut command = if cfg!(target_os = "windows") {
         // No cmd.exe: its own parsing would treat & in a URL as a command separator.
-        let mut c = Command::new("rundll32");
+        let mut c = crate::appimage::command("rundll32");
         c.arg("url.dll,FileProtocolHandler");
         c
     } else if cfg!(target_os = "macos") {
-        Command::new("open")
+        crate::appimage::command("open")
     } else {
-        Command::new("xdg-open")
+        crate::appimage::command("xdg-open")
     };
     command
         .arg(&url)

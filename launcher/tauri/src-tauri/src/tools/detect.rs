@@ -7,7 +7,7 @@ use crate::game::Platform;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 pub(crate) const MIN_CMAKE: (u32, u32) = (3, 25);
@@ -67,7 +67,7 @@ pub fn find_program(name: &str, platform: Platform, dirs: &[PathBuf]) -> Option<
 /// rejects the Microsoft Store `python.exe` stub on Windows). Python and the
 /// `py` launcher are run through here, so the UTF-8 settings go on every call.
 pub(crate) fn output_of(program: &Path, args: &[&str]) -> Option<String> {
-    let mut command = Command::new(program);
+    let mut command = crate::appimage::command(program);
     command
         .args(args)
         .envs(PYTHON_UTF8)
@@ -197,7 +197,7 @@ pub(crate) fn package_hint(packages: &str) -> Message {
 pub fn detect(platform: Platform, repo: &Path, cmake_choice: &str) -> ToolReport {
     // The PATH the build script inherits, then the registry's (tools installed
     // since the launcher started).
-    let inherited: Vec<PathBuf> = std::env::var_os("PATH")
+    let inherited: Vec<PathBuf> = crate::appimage::host_path()
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
     let mut dirs = inherited.clone();
@@ -398,7 +398,7 @@ pub(crate) fn linux_warnings(icd_dir: &Path, etc_icd_dir: &Path, path: &[PathBuf
     let pkg_config = find_program("pkg-config", Platform::Linux, path);
     let exists = |module: &str| {
         pkg_config.as_deref().is_some_and(|p| {
-            Command::new(p)
+            crate::appimage::command(p)
                 .args(["--exists", module])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())

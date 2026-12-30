@@ -29,6 +29,7 @@ installer/Imagenes/
 SoulsOfTheReaper.exe
 /sotr-launcher
 /sotr-launcher.exe
+/sotr-launcher-*.AppImage
 
 # Game/build icon (binary asset patched into diablo3.exe post-build by
 # tools/set_game_icon.ps1 - see README)

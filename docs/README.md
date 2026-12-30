@@ -3,7 +3,7 @@
 | Guide | Covers |
 | --- | --- |
 | [Building the game](building-the-game.md) | Compiling `diablo3` / `diablo3.exe` on Windows, Linux and macOS |
-| [Building the launcher](building-the-launcher.md) | The cross-platform Tauri launcher and the legacy PowerShell launcher (Windows) |
+| [Building the launcher](building-the-launcher.md) | The cross-platform Tauri launcher and Linux AppImage |
 
 Related notes that live next to the code:
 

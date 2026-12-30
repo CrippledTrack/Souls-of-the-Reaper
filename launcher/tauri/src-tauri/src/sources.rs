@@ -8,7 +8,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{Mutex, PoisonError},
     time::Duration,
 };
@@ -110,7 +110,7 @@ fn read_all(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Str
 /// Runs `program args` in `dir` and returns its stdout; stderr goes to `log`.
 /// Once `cancelled` turns true the child and what it started are stopped.
 fn run(program: &Path, args: &[&str], dir: &Path, log: &dyn Fn(&str), cancelled: &dyn Fn() -> bool) -> Result<String, String> {
-    let mut command = Command::new(program);
+    let mut command = crate::appimage::command(program);
     command
         .args(args)
         .current_dir(dir)
@@ -270,7 +270,7 @@ pub fn tag_release(root: &Path, git: &Path, tag: &str) {
     if !root.join(".git").exists() {
         return;
     }
-    let _ = Command::new(git)
+    let _ = crate::appimage::command(git)
         .args(["tag", tag, "HEAD"])
         .current_dir(root)
         .envs(GIT_NO_PROMPT)

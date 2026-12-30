@@ -42,6 +42,41 @@ right-click > Open).
 
 `npm run icons` (run automatically) generates the icons; they and `target/` are git-ignored. Vite serves the Svelte frontend during development. Release builds compile it into `web-dist/` and embed it in the executable.
 
+### Linux launcher-only AppImage
+
+From `launcher/tauri` on the target Linux architecture, install the dependencies
+above, run `npm ci`, then run the following command.
+
+```sh
+npm run build:appimage
+```
+
+Tauri downloads its Linux packaging tools on first use and writes the executable
+to `src-tauri/target/release/bundle/appimage/*.AppImage`. The ordinary
+`npm run build` continues to produce a bare launcher. For distribution, build
+on the oldest Linux baseline you support and test on the target distributions.
+The bundle includes GTK and WebKitGTK libraries but still depends on compatible
+host system libraries and graphics drivers.
+
+Copy the AppImage beside the complete `game/` folder or select the folder
+in Settings. The image contains no game executables, game data, SDK or build
+toolchain. Building from disc still needs the host prerequisites and a compatible
+[source revision](#releasing-a-new-stable-version). When testing an unpublished
+launcher you can set `SOTR_STABLE_TAG` and `SOTR_STABLE_COMMIT` at build time
+to select a pushed game revision. The launcher keeps saves and settings in
+the usual per-user directories. Standalone source builds use `build/` beside
+the image when writable.
+
+If copying removed the executable bit, restore it with `chmod +x`. On systems
+where FUSE mounts are unavailable, use the runtime's extraction mode.
+
+```sh
+./*.AppImage --appimage-extract-and-run
+```
+
+The AppImage defaults to `WEBKIT_DISABLE_DMABUF_RENDERER=1` to avoid blank
+WebKit windows on affected drivers. An explicit environment value takes priority.
+
 ### Where to run it
 
 - **Source checkout** — run the launcher inside the checkout. The Build panel uses [build_client.py](../scripts/build_client.py) with the default RexGlue 0.16.0 SDK. Install Python, Git, CMake 3.25+, Ninja and Clang as described in [Building the game](building-the-game.md).

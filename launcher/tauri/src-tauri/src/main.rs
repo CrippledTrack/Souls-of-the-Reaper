@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appimage;
 mod build_info;
 mod commands;
 mod game;
@@ -20,12 +21,15 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let platform = Platform::current();
-    let launcher_dir = std::env::current_exe()?
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
+    // An AppImage may be started from an unrelated checkout.
+    let launcher_dir = match appimage::current() {
+        Some(image) => image.directory.clone(),
+        None => std::env::current_exe()?.parent().map(Path::to_path_buf).unwrap_or_default(),
+    };
     let mut search = vec![launcher_dir.clone()];
-    search.extend(std::env::current_dir().ok());
+    if appimage::current().is_none() {
+        search.extend(std::env::current_dir().ok());
+    }
     let repo = game::repository_root(&search);
     let info = build_info::BuildInfo::current();
     let stable = build_info::stable();
@@ -129,6 +133,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    // Avoid blank WebKit windows on drivers without working DMA-BUF support.
+    #[cfg(target_os = "linux")]
+    if appimage::current().is_some() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(setup)

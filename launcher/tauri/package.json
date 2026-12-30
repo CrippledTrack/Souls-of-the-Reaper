@@ -7,6 +7,7 @@
     "icons": "tauri icon icon.svg --output src-tauri/icons",
     "dev": "npm run icons && tauri dev",
     "build": "npm run icons && tauri build --no-bundle",
+    "build:appimage": "npm run icons && NO_STRIP=1 tauri build --config src-tauri/appimage.conf.json --bundles appimage",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "npm run check && vite build --mode test && node --test \"test/*.test.mjs\"",
     "dev:web": "vite",

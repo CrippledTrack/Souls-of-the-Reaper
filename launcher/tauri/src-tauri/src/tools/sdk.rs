@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 /// Asks scripts/build_client.py, which owns the install paths and the stamp of
@@ -16,7 +16,7 @@ pub fn sdk_status_from_script(python: &Path, repo: &Path) -> Option<(Sdk, Option
     if !script.is_file() {
         return None;
     }
-    let mut command = Command::new(python);
+    let mut command = crate::appimage::command(python);
     command.arg(script);
     if repo.join("port/basic/shadow.cmake").is_file() {
         command.arg("--shadow");

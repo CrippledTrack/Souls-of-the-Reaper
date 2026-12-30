@@ -62,6 +62,10 @@ shader converter in `xenosrecomp/` beside the executable.
 
 ### Without a checkout
 
+On Linux, [build the launcher-only AppImage](../../docs/building-the-launcher.md#linux-launcher-only-appimage)
+with `npm run build:appimage`. It looks for `game/` beside the AppImage
+and uses the same per-user settings and saves as the bare launcher.
+
 Keep the launcher beside `game/` or select a game folder in Settings.
 Move the complete folder, including the libraries and `*.rexglue-0.16.0.json`
 records in `bin/`. The launcher also supports older packages with the

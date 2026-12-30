@@ -35,7 +35,7 @@ pub fn path_with(extra: &[PathBuf]) -> Option<OsString> {
     if extra.is_empty() {
         return None;
     }
-    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let inherited = crate::appimage::host_path().unwrap_or_default();
     let all = extra.iter().cloned().chain(std::env::split_paths(&inherited));
     std::env::join_paths(all).ok()
 }

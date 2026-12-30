@@ -11,7 +11,7 @@ use std::{
     collections::VecDeque,
     io::{BufRead, BufReader, Read},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{atomic::Ordering, Arc, Mutex},
 };
 use tauri::Emitter;
@@ -122,7 +122,7 @@ pub async fn start_build(
     write_settings(&host.settings_file, &settings)?;
 
     // The interpreter the tool check accepted, not whatever "python" resolves to.
-    let mut command = Command::new(&python);
+    let mut command = crate::appimage::command(&python);
     command
         .args(&args)
         .current_dir(&repo)
@@ -245,7 +245,7 @@ pub async fn install_tools(
                 "build-output",
                 format!("::step::{}/{}::Installing {}", index + 1, missing.len(), tool.label),
             );
-            let mut command = Command::new("winget");
+            let mut command = crate::appimage::command("winget");
             command
                 .args(tools::winget_arguments(tool.winget))
                 .stdin(Stdio::null())
