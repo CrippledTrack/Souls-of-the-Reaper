@@ -5,12 +5,7 @@
 // Each distinct texture gets an id once; the renderer uploads it and indexes it bindlessly.
 #include "shadow_textures.h"
 
-#ifdef SOULS_SHADOW_016
 #include "stock/settings.h"
-#else
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#endif
 
 #include <algorithm>
 #include <cstdio>

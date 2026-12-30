@@ -5,8 +5,7 @@ Each step is skipped when its output already exists and verifies, so an
 interrupted build can be resumed with the same command. Progress lines of the
 form ``::step::<n>/<total>::<title>`` are printed for the launcher.
 
-Builds use RexGlue 0.16.0 from the SDK submodule by default.
-Use --legacy-sdk for the older patched runtime. Independent steps can run
+Builds use RexGlue 0.16.0 from the SDK submodule. Independent steps can run
 alongside disc extraction, including the SDK and optional shader converter.
 """
 import argparse
@@ -24,9 +23,7 @@ import subprocess
 import sys
 import threading
 
-import build_profiles
-import build_windows
-import codegen_title_update
+import windows_tools
 import extract_disc
 import extract_update
 import sdk_patches
@@ -47,8 +44,6 @@ VARIANTS = {"base": (False, False), "update": (True, False),
 LABELS = {"base": "Base", "update": "Update", "base-plain": "Base (no extras)", "update-plain": "Update (no extras)"}
 WINDOWS = platform.system() == "Windows"
 MACOS = platform.system() == "Darwin"
-# Apple Silicon builds arm64; an x86_64 Python (Rosetta) builds the Intel binary.
-MACOS_ARCH = "x86_64" if platform.machine() == "x86_64" else "arm64"
 GIB = 1024 ** 3
 # Rough upper bounds measured on Linux RelWithDebInfo builds.
 SDK_BYTES, VARIANT_BYTES, CODEGEN_BYTES = 3 * GIB, 1 * GIB, GIB // 2
@@ -143,9 +138,7 @@ class Early:
 def task_arguments(args):
     """The options a `--task` child needs to find the same folders and tools."""
     options = ["--game-dir", args.game_dir, "--sdk-source", args.sdk_source, "--sdk-prefix", args.sdk_prefix,
-               "--profile", profile_of(args).id, "--cmake", args.cmake, "--jobs", args.jobs]
-    if args.legacy_sdk:
-        options.append("--legacy-sdk")
+               "--cmake", args.cmake, "--jobs", args.jobs]
     if args.game_dir_update:
         options += ["--game-dir-update", args.game_dir_update]
     return [str(option) for option in options]
@@ -201,21 +194,6 @@ def missing_tools(args, compile_needed, need_patcher):
 
 
 HOST = "win" if WINDOWS else "macos" if MACOS else "linux"
-# Prefix of the game build folders under port/out/build.
-BUILD_PREFIX = f"macos-{MACOS_ARCH}" if MACOS else f"{HOST}-amd64"
-
-
-def profile_of(args):
-    """The build profile (scripts/build_profiles.py); the normal one unless asked otherwise."""
-    return build_profiles.get(getattr(args, "profile", None))
-
-
-def legacy_sdk_paths(profile):
-    """Patched checkout and install paths for the selected build profile."""
-    if MACOS:
-        import build_macos
-        return build_macos.sdk_paths(profile, MACOS_ARCH)
-    return profile.sdk_paths(HOST)
 
 
 def sdk_state(args):
@@ -224,22 +202,10 @@ def sdk_state(args):
     An SDK installed elsewhere with --sdk-prefix is trusted as given: its patches
     are the caller's responsibility.
     """
-    if WINDOWS and args.legacy_sdk:
-        built = ((args.sdk_prefix / "lib/cmake/rexglue").is_dir()
-                 and (args.sdk_source / "out/win-amd64/RelWithDebInfo/rexgluerd.exe").is_file())
-    else:
-        built = (args.sdk_prefix / ("bin/rexglue.exe" if WINDOWS else "bin/rexglue")).is_file()
+    built = (args.sdk_prefix / ("bin/rexglue.exe" if WINDOWS else "bin/rexglue")).is_file()
     if not built:
         return "missing"
-    if not args.legacy_sdk:
-        return "current" if rexglue_basic.install_current(args.sdk_prefix) else "stale"
-    if args.sdk_prefix != legacy_sdk_paths(profile_of(args))[1].resolve():
-        return "current"
-    target = ""
-    if MACOS:
-        import build_macos
-        target = build_macos.CPU_FLAGS[MACOS_ARCH]
-    return sdk_patches.stamp_state(args.sdk_prefix, HOST, profile_of(args).sdk_patch_dirs(), target)
+    return "current" if rexglue_basic.install_current(args.sdk_prefix) else "stale"
 
 
 def sdk_installed(args):
@@ -341,87 +307,45 @@ def basic_variants(args):
 
 
 def build_sdk(args):
-    """Prepare, build and install the selected SDK."""
-    sdk = argparse.Namespace(sdk_source=args.sdk_source, sdk_prefix=args.sdk_prefix, jobs=args.jobs,
-                             profile=profile_of(args).id, legacy_sdk=args.legacy_sdk)
-    if not args.legacy_sdk:
-        rexglue_basic.build_sdk(sdk, args.cmake, run)
-    elif WINDOWS:
-        build_windows.build_sdk(sdk)
-    elif MACOS:
-        import build_macos
-        sdk.arch = MACOS_ARCH
-        build_macos.build_sdk(sdk, args.cmake)
-    else:
-        import build_linux
-        build_linux.build_sdk(sdk, args.cmake)
+    rexglue_basic.build_sdk(args, args.cmake, run)
 
 
 def codegen_kind(variant):
-    """The generated sources a variant compiles: port/generated/base or .../update."""
+    """Basic and Normal share one generated guest per title."""
     return "update" if VARIANTS[variant][0] else "base"
-
-
-def run_codegen(args, kind):
-    """Write the generated sources of `kind` (what a variant build does first)."""
-    rexglue = build_windows.codegen_exe(args) if WINDOWS else args.sdk_prefix / "bin/rexglue"
-    game = game_update_dir(args) if kind == "update" else args.game_dir
-    codegen_title_update.generate(kind, game, rexglue)
 
 
 # What `--task <name>` runs: each is one step's own work, safe beside the steps before it.
 TASKS = {"sdk": build_sdk,
-         "converter": lambda args: shader_converter.build(args.cmake, args.jobs, run),
-         "codegen-base": lambda args: run_codegen(args, "base"),
-         "codegen-update": lambda args: run_codegen(args, "update")}
+         "converter": lambda args: shader_converter.build(args.cmake, args.jobs, run)}
 
 
-def build_variant(args, variant, codegen=None):
-    """Generate (unless current) and compile one variant. `codegen` is the Early task
-    that has been writing the variant's generated sources, when there is one."""
+def build_variant(args, variant):
+    """Let RexGlue schedule codegen through CMake, forcing it once per title."""
     update, plain = VARIANTS[variant]
     generated = vars(args).setdefault("generated", set())  # already generated during this invocation
-    if codegen:
-        codegen.finish()
-        generated.add(codegen_kind(variant))
     game = game_update_dir(args) if update else args.game_dir
-    if not args.legacy_sdk and (WINDOWS or MACOS):
-        rexglue_basic.build_single(args, run, game, update, plain)
+    if WINDOWS or MACOS:
+        options = argparse.Namespace(**vars(args))
+        options.regenerate = args.regenerate and codegen_kind(variant) not in generated
+        rexglue_basic.build_single(options, run, game, update, plain)
+        generated.add(codegen_kind(variant))
         return
-    script = "build_windows.py" if WINDOWS else "build_macos.py" if MACOS else "build_linux.py"
-    command = [sys.executable, SCRIPTS / script,
-               "--game-dir", game, "--sdk-prefix", args.sdk_prefix, "--jobs", args.jobs]
-    command += ["--profile", profile_of(args).id]
-    if WINDOWS:
-        command += ["--sdk-source", args.sdk_source]  # CMake, Ninja and Clang come from PATH
-    else:
-        command += ["--cmake", args.cmake]
-    if MACOS:
-        command += ["--arch", MACOS_ARCH]
+    command = [sys.executable, SCRIPTS / "build_linux.py", "--game-dir", game,
+               "--sdk-prefix", args.sdk_prefix, "--jobs", args.jobs, "--cmake", args.cmake]
     if update:
         command += ["--title-update", "usa"]
     if plain:
-        command.append("--no-extra-features")
-    if variant in getattr(args, "basic_variants", ()):
         command.append("--basic")
-    # Reuse sources generated earlier from the same executable, hints and SDK code generator.
-    if not args.legacy_sdk:
-        if getattr(args, "shadow", False):
-            command.append("--shadow")
-        if getattr(args, "shared_guest", False):
-            command.append("--codegen-only")
-        # Normal and Basic consume the same guest objects for a title.
-        if args.regenerate and codegen_kind(variant) not in generated:
-            command.append("--regenerate")
-    else:
-        if not WINDOWS and not MACOS:
-            command.append("--legacy-sdk")
-        if ((not args.regenerate or codegen_kind(variant) in generated)
-                and codegen_title_update.stamp_current(codegen_kind(variant))):
-            command.append("--skip-codegen")
+    if getattr(args, "shadow", False):
+        command.append("--shadow")
+    if getattr(args, "shared_guest", False):
+        command.append("--codegen-only")
+    # Normal and Basic consume the same guest objects for a title.
+    if args.regenerate and codegen_kind(variant) not in generated:
+        command.append("--regenerate")
     run(*command)
-    if not args.legacy_sdk:
-        generated.add(codegen_kind(variant))
+    generated.add(codegen_kind(variant))
 
 
 def generate_shared(args):
@@ -429,12 +353,11 @@ def generate_shared(args):
     # tree. Wait for both before configuring the common object library.
     def generate_one(variant):
         options = argparse.Namespace(**vars(args))
-        # The shared CMake project configures its own per-title PC hooks.
+        # Only generate guest code. The shared project configures the PC hooks.
         options.shadow = False
-        options.basic_variants = {variant}
         options.generated = set()
         options.jobs = max(1, args.jobs // 2)
-        build_variant(options, variant)
+        build_variant(options, codegen_kind(variant) + "-plain")
 
     with ThreadPoolExecutor(max_workers=min(args.jobs, 2)) as pool:
         # Basic and PC requests for the same title must never write its
@@ -444,18 +367,15 @@ def generate_shared(args):
 
 
 def variant_build_dir(args, variant):
-    """Where build_linux.py / build_windows.py / build_macos.py put a variant's executable for this profile."""
     update, plain = VARIANTS[variant]
-    if not args.legacy_sdk:
-        if getattr(args, "shadow", False):
-            return rexglue_basic.shadow_host_dir(update, getattr(args, "native_variants", False),
-                                                getattr(args, "shared_guest", False))
-        if getattr(args, "native_variants", False):
-            return rexglue_basic.native_host_dir(getattr(args, "shared_guest", False), plain)
-        if getattr(args, "shared_guest", False):
-            return rexglue_basic.shared_host_dir(update, plain)
-        return rexglue_basic.host_dir(update, plain)
-    return ROOT / "port/out/build" / profile_of(args).build_name(BUILD_PREFIX, update, plain)
+    if getattr(args, "shadow", False):
+        return rexglue_basic.shadow_host_dir(update, getattr(args, "native_variants", False),
+                                            getattr(args, "shared_guest", False))
+    if getattr(args, "native_variants", False):
+        return rexglue_basic.native_host_dir(getattr(args, "shared_guest", False), plain)
+    if getattr(args, "shared_guest", False):
+        return rexglue_basic.shared_host_dir(update, plain)
+    return rexglue_basic.host_dir(update, plain)
 
 
 def build_pair(args):
@@ -481,23 +401,6 @@ def converter_state():
     return shader_converter.state()
 
 
-def build_and_stage(args, variant, codegen=None):
-    """Compile a game build, then make sure the shader converter sits beside it. The
-    game's CMake copies it after linking, but only when the executable was relinked."""
-    build_variant(args, variant, codegen)
-    if not args.legacy_sdk:
-        return  # Stock build helpers stage the converter for Shadow.
-    build = variant_build_dir(args, variant)
-    if variant in getattr(args, "basic_variants", ()):
-        # No Shadow renderer: drop a converter an earlier plain build of this folder staged.
-        if (build / "xenosrecomp").is_dir():
-            shutil.rmtree(build / "xenosrecomp")
-        return
-    if shader_converter.state() == "current" and build.is_dir() and not shader_converter.staged(build):
-        shader_converter.stage(build)
-        print(f"Staged the shader converter in {build / 'xenosrecomp'}", flush=True)
-
-
 def plan(args):
     """Return [Step] ((title, action) pairs) for the work still to do, after checking inputs."""
     steps = []
@@ -510,10 +413,9 @@ def plan(args):
     need_sdk = compile_needed and not sdk_installed(args)
     # The Shadow renderer's shader converter, a pinned component built once like the SDK.
     # Basic builds have no Shadow renderer, so they do not need it.
-    need_converter = (compile_needed and (getattr(args, "shadow", False) or args.legacy_sdk)
+    need_converter = (compile_needed and getattr(args, "shadow", False)
                       and any(v not in getattr(args, "basic_variants", ()) for v in args.variants)
                       and converter_state() != "current")
-    profile = profile_of(args)
 
     if need_base and not args.iso:
         raise BuildError(f"No extracted disc in {args.game_dir}; choose your disc image (ISO).")
@@ -525,9 +427,6 @@ def plan(args):
         if not args.title_update:
             raise BuildError("update builds need the USA Title Update package.")
     problems = missing_tools(args, compile_needed, need_update and not args.patcher)
-    if compile_needed:
-        problems = problems + [f"{tool['label']} was not found; the {profile.label} build needs it. {tool['note']}".strip()
-                     for tool in profile.tool_status() if not tool["found"]]
     if problems:
         raise BuildError("\n".join(problems))
     if need_sdk and args.no_sdk_download:
@@ -585,25 +484,11 @@ def plan(args):
         steps.append(Step("Compile shared guest and link requested hosts",
                           lambda: build_pair(args)))
     elif compile_needed:
-        # The first variant generates its own sources as it starts. The other set of
-        # generated sources (base or update), when a later variant needs it written, is
-        # generated meanwhile: codegen runs on one core for most of its time.
-        first = codegen_kind(args.variants[0])
-        later = {}
-        for kind in dict.fromkeys(codegen_kind(v) for v in args.variants):
-            # The 0.16 SDK schedules its own codegen through CMake.
-            if not args.legacy_sdk:
-                break
-            if kind != first and (args.regenerate or not codegen_title_update.stamp_current(kind)):
-                later[kind] = Early(args, f"codegen-{kind}")
-        for index, variant in enumerate(args.variants):
+        for variant in args.variants:
             label = (LABELS[variant.removesuffix("-plain")] + " (basic)"
                      if variant in getattr(args, "basic_variants", ()) else LABELS[variant])
-            label += f", {profile.label}" if profile.id != "normal" else ""
-            codegen = later.pop(codegen_kind(variant), None)
             steps.append(Step(f"Build {label} (codegen and compile)",
-                              lambda v=variant, c=codegen: build_and_stage(args, v, c),
-                              starts=list(later.values()) if index == 0 else ()))
+                              lambda v=variant: build_variant(args, v)))
     if steps:
         steps[0].starts[:0] = ahead
     return steps
@@ -624,11 +509,8 @@ def main(argv=None):
     parser.add_argument("--game-dir-update", type=pathlib.Path, default=None,
                         help="Stage the update as a complete separate folder here. By default the update is a small "
                              "update/ overlay inside --game-dir (an existing ./game-update is still used)")
-    parser.add_argument("--profile", choices=sorted(build_profiles.PROFILES), default="normal",
-                        help="Build profile (scripts/build_profiles.py); a non-normal profile builds into its "
-                             "own suffixed build folders beside the normal ones")
     parser.add_argument("--sdk-source", type=pathlib.Path,
-                        help="SDK checkout (0.16 uses third_party/rexglue-sdk, legacy builds use tools/)")
+                        help="SDK checkout (default: third_party/rexglue-sdk)")
     parser.add_argument("--sdk-prefix", type=pathlib.Path, help="SDK install (default: tools/rex016-install)")
     parser.add_argument("--patcher", type=pathlib.Path, help="Existing d3-patch executable")
     parser.add_argument("--cmake", default="cmake")
@@ -638,15 +520,12 @@ def main(argv=None):
                         help="Fail instead of cloning and building the pinned SDK or shader converter when "
                              "either is missing (the launcher passes this until the user approves the download)")
     parser.add_argument("--print-sdk-status", action="store_true",
-                        help="Print the ReXGlue SDK state (pinned commit, missing/stale/current) and the "
-                             "profile's own tools as JSON and stop")
+                        help="Print SDK status and, with --shadow, shader converter status as JSON")
     parser.add_argument("--check", action="store_true", help="Validate inputs and tools, list the steps, and stop")
     parser.add_argument("--task", choices=sorted(TASKS), help=argparse.SUPPRESS)  # see Early
     parser.add_argument("--basic", action="store_true",
                         help="Build basic: the game without the optional PC features or the Shadow renderer. "
                              "Executables without a verified port of those always build this way")
-    parser.add_argument("--legacy-sdk", action="store_true",
-                        help="Use the older patched SDK instead of the default, RexGlue 0.16.0")
     parser.add_argument("--shadow", action="store_true", help="Build the RexGlue 0.16 Shadow renderer")
     parser.add_argument("--native-variants", action="store_true",
                         help="Build one executable per host with SDK-native variant dispatch")
@@ -656,10 +535,6 @@ def main(argv=None):
     paired = args.native_variants or args.shared_guest
     if HOST != "linux" and args.shared_guest and not args.native_variants:
         parser.error("Use --native-variants with --shared-guest on Windows and macOS")
-    if args.legacy_sdk and (paired or args.shadow):
-        parser.error("Shadow and shared/native builds require RexGlue 0.16 on a supported platform")
-    if not args.legacy_sdk and args.profile != "normal":
-        parser.error("Non-normal profiles require --legacy-sdk")
     if args.shadow and (args.basic or args.data_only):
         parser.error("--shadow requires a Normal or Extras build")
     if paired:
@@ -686,22 +561,18 @@ def main(argv=None):
     for legacy in (ROOT / "game-update", ROOT / "game-tu2"):  # game-tu2 predates the rename
         if args.game_dir_update is None and legacy.exists() and update_ready(legacy):
             args.game_dir_update = legacy
-    source, prefix = ((rexglue_basic.SOURCE, rexglue_basic.PREFIX) if not args.legacy_sdk
-                      else legacy_sdk_paths(profile_of(args)))
+    source, prefix = rexglue_basic.SOURCE, rexglue_basic.PREFIX
     args.sdk_source, args.sdk_prefix = args.sdk_source or source, args.sdk_prefix or prefix
     for name in ("iso", "title_update", "game_dir", "game_dir_update", "sdk_source", "sdk_prefix", "patcher"):
         value = getattr(args, name)
         if value is not None:
             setattr(args, name, value.expanduser().resolve())
     if args.print_sdk_status:
-        lock = rexglue_basic.lock() if not args.legacy_sdk else sdk_patches.lock()
+        lock = rexglue_basic.lock()
         if WINDOWS:
-            build_windows.add_tool_paths()
-        profile = profile_of(args)
-        status = {"state": sdk_state(args), "repository": lock["repository"], "commit": lock["commit"],
-                  "profile": {"id": profile.id, "label": profile.label, "summary": profile.summary,
-                              "tools": profile.tool_status()}}
-        if args.shadow or args.legacy_sdk:
+            windows_tools.add_tool_paths()
+        status = {"state": sdk_state(args), "repository": lock["repository"], "commit": lock["commit"]}
+        if args.shadow:
             converter = shader_converter.lock()
             status["converter"] = {"state": converter_state(), "repository": converter["repository"],
                                    "commit": converter["commit"]}
@@ -710,7 +581,7 @@ def main(argv=None):
     try:
         if WINDOWS:
             # Finds clang, CMake and Ninja in their usual install folders (Visual Studio, LLVM).
-            build_windows.add_tool_paths()
+            windows_tools.add_tool_paths()
         args.cmake = shutil.which(args.cmake)
         if args.task:
             TASKS[args.task](args)

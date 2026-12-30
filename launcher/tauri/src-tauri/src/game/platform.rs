@@ -25,7 +25,7 @@ impl Platform {
             Platform::MacOs => "macos",
         }
     }
-    /// Build folder prefix the build scripts use. build_macos.py names its folders
+    /// Build folder prefix the build scripts use. macOS names its folders
     /// after the architecture (`macos-arm64`, or `macos-x86_64` for a Rosetta build);
     /// the launcher looks for builds of its own architecture.
     pub(crate) fn build_prefix(self) -> &'static str {

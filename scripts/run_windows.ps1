@@ -1,24 +1,11 @@
-<#
-.SYNOPSIS
-  Launch a Windows source build. -ExtraFeatures switches on the optional PC features
-  (compiled in by default); -Plain runs the build compiled without them.
-.EXAMPLE
-  pwsh -File scripts/run_windows.ps1 -ExtraFeatures -Config RelWithDebInfo
-.EXAMPLE
-  pwsh -File scripts/run_windows.ps1 -ExtraFeatures -ResScale 2
-.EXAMPLE
-  pwsh -File scripts/run_windows.ps1 -Backend vulkan -ExtraFeatures
-#>
+#Requires -Version 5.1
+# Launch a staged RexGlue 0.16 game. Build with scripts/build_client.py.
 param(
     [switch]$ExtraFeatures,
     [switch]$Plain,
     [ValidateSet("usa")]
     [string]$TitleUpdate,
-    [ValidateSet('Debug', 'Release', 'RelWithDebInfo')]
-    [string]$Config = 'RelWithDebInfo',
     [string]$GameDir = (Join-Path $PSScriptRoot '..\game'),
-    [string]$Username,
-    [string]$PlayerProfile,
     [string]$UserDataRoot = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'diablo3'),
     [ValidateSet(1, 2, 3)]
     [int]$ResScale = 1,
@@ -27,43 +14,48 @@ param(
     # ROV is the faithful path; auto/RTV render Diablo III's aliased lighting black on some GPUs.
     [ValidateSet("rov", "rtv")]
     [string]$RenderPath = "rov",
-    # Both renderers are in the same executable; this selects one at launch (--gpu_backend).
     [ValidateSet("d3d12", "vulkan")]
     [string]$Backend = "d3d12",
-    # Vulkan render-target path: fsi (faithful, needs fragment shader interlock) or host.
-    [ValidateSet("fsi", "host")]
-    [string]$VulkanPath = "fsi",
-    # Physical device index for --vulkan_device; -1 leaves the choice automatic.
+    [ValidateSet("fsi", "fbo")]
+    [string]$VulkanPath = "fbo",
     [int]$VulkanDevice = -1
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$suffix = $Config.ToLowerInvariant()
-if ($Plain -and $ExtraFeatures) { throw '-ExtraFeatures needs the default build; drop -Plain.' }
-$buildName = if ($Plain) { "win-amd64-plain-$suffix" } else { "win-amd64-$suffix" }
-if ($TitleUpdate) {
-    $variant = if ($Plain) { 'update-plain' } else { 'update' }
-    $buildName = "win-amd64-$variant-$suffix"
-    if (-not $PSBoundParameters.ContainsKey('UserDataRoot')) {
-        # Saves created before the folder was renamed (-tu2) stay in use.
-        $legacySaves = "$UserDataRoot-tu2"
+if ($Plain -and $ExtraFeatures) { throw '-ExtraFeatures requires a Normal build.' }
+$game = (Resolve-Path -LiteralPath $GameDir).Path
+$buildDir = Join-Path $game 'bin\windows-x64'
+$title = if ($TitleUpdate) { 'update' } else { 'base' }
+$mode = if ($Plain) { 'basic' } else { 'normal' }
+$exe = $null
+$markers = Get-ChildItem -LiteralPath $buildDir -Filter 'diablo3*.exe.rexglue-0.16.0.json' -File -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTimeUtc -Descending
+foreach ($marker in $markers) {
+    try {
+        $info = Get-Content -LiteralPath $marker.FullName -Raw | ConvertFrom-Json -ErrorAction Stop
+    } catch { continue }
+    if ($info.title -notin @('native', $title) -or $info.mode -ne $mode) { continue }
+    $candidate = $marker.FullName.Substring(0, $marker.FullName.Length - '.rexglue-0.16.0.json'.Length)
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+    if ($info.runtime | Where-Object { -not (Test-Path -LiteralPath (Join-Path $buildDir $_) -PathType Leaf) }) { continue }
+    $exe = $candidate
+    break
+}
+if (-not $exe) { throw "No complete $title $mode build under $buildDir. Run scripts/build_client.py first." }
+if (-not $PSBoundParameters.ContainsKey('UserDataRoot')) {
+    $previous = $UserDataRoot
+    if ($TitleUpdate) {
+        $previous += '-update'
+        if (-not (Test-Path -LiteralPath $previous) -and (Test-Path -LiteralPath "$UserDataRoot-tu2")) {
+            $previous = "$UserDataRoot-tu2"
+        }
         $UserDataRoot += '-update'
-        if (-not (Test-Path -LiteralPath $UserDataRoot) -and (Test-Path -LiteralPath $legacySaves)) { $UserDataRoot = $legacySaves }
+    }
+    $UserDataRoot += '-normal-016'
+    if (-not (Test-Path -LiteralPath $UserDataRoot) -and (Test-Path -LiteralPath $previous)) {
+        $UserDataRoot = $previous
     }
 }
-$buildDir = Join-Path $root "port\out\build\$buildName"
-$staged = Join-Path $GameDir "bin\windows-x64\legacy\$buildName"
-if (Test-Path -LiteralPath (Join-Path $staged 'diablo3.exe') -PathType Leaf) {
-    $buildDir = (Resolve-Path -LiteralPath $staged).Path
-}
-$exe = Join-Path $buildDir 'diablo3.exe'
-if (-not (Test-Path -LiteralPath $exe)) {
-    $tuArg = if ($TitleUpdate) { " --title-update $TitleUpdate" } else { '' }
-    $plainArg = if ($Plain) { ' --no-extra-features' } else { '' }
-    throw "Executable missing. Build with: python scripts/build_windows.py$tuArg$plainArg"
-}
-$game = (Resolve-Path -LiteralPath $GameDir).Path
 # The title update is either an overlay (<game>\update holds the patched executable and update CPKs) or a full staged copy.
 $updateRoot = $game
 $xex = Join-Path $game 'Default.xex'
@@ -84,6 +76,8 @@ if ($TitleUpdate) {
         }
         throw 'The executable in GameDir\update is not the verified USA update executable.'
     }
+} elseif ((Get-FileHash -LiteralPath $xex -Algorithm SHA256).Hash -ne 'cc918a70940517f974d0fd60d4936c8236e8dc21130cf4a8b8ae915451c289ef') {
+    throw 'The executable in GameDir is not the verified base executable.'
 }
 $state = [System.IO.Path]::GetFullPath($UserDataRoot)
 New-Item -ItemType Directory -Path $state -Force | Out-Null
@@ -95,23 +89,28 @@ function ConvertTo-QuotedArgument([string]$Value) {
     $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
     return '"' + $escaped + '"'
 }
-$arguments = @('--game_data_root', (ConvertTo-QuotedArgument $game),
-    '--user_data_root', (ConvertTo-QuotedArgument $state),
-    "--gpu_backend=$Backend",
-    $(if ($Backend -eq 'vulkan') { "--render_target_path_vulkan=$VulkanPath" } else { "--render_target_path_d3d12=$RenderPath" }))
-if ($Backend -eq 'vulkan' -and $VulkanDevice -ge 0) { $arguments += "--vulkan_device=$VulkanDevice" }
-if ($ExtraFeatures) { $arguments += '--extra_features=true' }
-if ($TitleUpdate) { $arguments += @('--update_data_root', (ConvertTo-QuotedArgument $updateRoot)) }
+$entry = $xex.Substring($game.TrimEnd('\').Length + 1).Replace('\', '/')
+$arguments = @(
+    (ConvertTo-QuotedArgument "--title.game_root=$game"),
+    (ConvertTo-QuotedArgument "--title.entry=$entry"),
+    (ConvertTo-QuotedArgument "--app.user_root=$state"),
+    "--runtime.title_memory_mb=0", "--runtime.ignore_thread_affinities=false",
+    "--gpu.driver=$Backend"
+)
+if ($Backend -eq 'vulkan') {
+    $arguments += "--gpu.vulkan.render_target_path=$VulkanPath"
+    if ($VulkanDevice -ge 0) { $arguments += "--gpu.vulkan.device=$VulkanDevice" }
+} else {
+    $arguments += "--gpu.d3d12.render_target_path=$RenderPath"
+}
+if ($ExtraFeatures) { $arguments += '--pc.extra_features=true' }
+if ($TitleUpdate) { $arguments += ConvertTo-QuotedArgument "--title.update_root=$updateRoot" }
 if ($PSBoundParameters.ContainsKey('ResScale')) {
-    $arguments += @("--draw_resolution_scale_x=$ResScale", "--draw_resolution_scale_y=$ResScale")
-    if ($ExtraFeatures) { $arguments += '--pc_use_saved_render_scale=false' }
+    $arguments += @("--gpu.resolution_scale_x=$ResScale", "--gpu.resolution_scale_y=$ResScale")
 }
 if ($PSBoundParameters.ContainsKey('WindowMode')) {
     $fullscreen = if ($WindowMode -eq 'Borderless') { 'true' } else { 'false' }
-    $arguments += "--fullscreen=$fullscreen"
-    if ($ExtraFeatures) { $arguments += '--pc_use_saved_window_mode=false' }
+    $arguments += "--ui.fullscreen=$fullscreen"
 }
-if ($PlayerProfile) { $env:SOTR_PROFILE = $PlayerProfile }
-if ($Username) { $env:SOTR_USERNAME = $Username }
 $process = Start-Process -FilePath $exe -WorkingDirectory $buildDir -ArgumentList $arguments -PassThru -Wait
 exit $process.ExitCode

@@ -7,11 +7,7 @@
 #include <mutex>
 #include <vector>
 
-#ifdef SOULS_SHADOW_016
 #include "stock/settings.h"
-#else
-#include <rex/logging.h>
-#endif
 
 #include <algorithm>
 #include <cstring>

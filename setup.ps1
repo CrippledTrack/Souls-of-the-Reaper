@@ -2,8 +2,7 @@
 <#
 .SYNOPSIS
   First-run setup for Souls of the Reaper (Diablo III ReXGlue port).
-  Asks the user for their Xbox 360 Diablo III ISO, extracts the game data,
-  and writes the initial config. After this, just run SoulsOfTheReaper.exe to play.
+  Extracts the Xbox 360 disc beside the staged RexGlue 0.16 host.
 #>
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -15,15 +14,7 @@ $EXTRACT = Join-Path $TOOLS "extract-xiso.exe"
 $GAMEOUT = Join-Path $ROOT "game"
 $DONE    = Join-Path $ROOT ".setup_done"
 
-# Detect layout: release (exe in root) vs dev build
-if (Test-Path (Join-Path $ROOT "diablo3.exe")) {
-    $EXE  = Join-Path $ROOT "diablo3.exe"
-    $TOML = Join-Path $ROOT "diablo3.toml"
-} else {
-    $EXEDIR = Join-Path $ROOT "port\out\build\win-amd64-relwithdebinfo"
-    $EXE    = Join-Path $EXEDIR "diablo3.exe"
-    $TOML   = Join-Path $EXEDIR "diablo3.toml"
-}
+$EXE = Join-Path $GAMEOUT 'bin\windows-x64\diablo3-base.exe'
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -109,8 +100,8 @@ if (-not (Test-Path $EXTRACT)) {
     Fail "extract-xiso.exe not found in tools\. Make sure you extracted the full release zip."
 }
 
-if (-not (Test-Path $EXE)) {
-    Fail "diablo3.exe not found. Make sure you extracted the full release zip."
+if (-not (Test-Path -LiteralPath $EXE) -or -not (Test-Path -LiteralPath "$EXE.rexglue-0.16.0.json")) {
+    Fail "Missing the staged RexGlue 0.16 Base build."
 }
 
 # ---------------------------------------------------------------------------
@@ -152,15 +143,6 @@ $tempDir = Join-Path $ROOT "game_extract_temp"
 if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force }
 New-Item -ItemType Directory -Path $tempDir | Out-Null
 
-# extract-xiso creates a folder named after the ISO in its working directory.
-# Clean up any leftover from a previous run (same name, anywhere it might have been created).
-$isoName = [System.IO.Path]::GetFileNameWithoutExtension($iso)
-$isoParent = [System.IO.Path]::GetDirectoryName($iso)
-foreach ($searchDir in @($tempDir, $isoParent, $ROOT)) {
-    $old = Join-Path $searchDir $isoName
-    if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
-}
-
 Write-Step "Running extract-xiso..."
 # Run with WorkingDirectory=$tempDir so the extracted folder lands inside it.
 $proc = Start-Process -FilePath $EXTRACT `
@@ -194,10 +176,8 @@ $extractedRoot = $cpkSearch.DirectoryName
 
 Write-Step "Setting up game directory..."
 
-if (Test-Path $GAMEOUT) { Remove-Item $GAMEOUT -Recurse -Force }
-New-Item -ItemType Directory -Path $GAMEOUT | Out-Null
 $cpkOut = Join-Path $GAMEOUT "CPKs"
-New-Item -ItemType Directory -Path $cpkOut | Out-Null
+New-Item -ItemType Directory -Force -Path $cpkOut | Out-Null
 
 $copied = 0
 # Copy CPKs from the directory that contains Common.cpk
@@ -232,59 +212,7 @@ Write-Step "Detected game language: $($locale.name) ($($locale.prefix))"
 Write-Step "Cleaning up temporary files..."
 Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue
 
-# ---------------------------------------------------------------------------
-# Write config
-# ---------------------------------------------------------------------------
-
-Write-Step "Writing configuration..."
-
-New-Item -ItemType Directory -Path (Split-Path $TOML -Parent) -Force | Out-Null
-
-$gameRoot = $GAMEOUT -replace '\\', '\\\\'
-$tomlContent = @"
-# Souls of the Reaper - runtime config
-# Managed by setup.ps1 / the launcher. Your F4 keybind remaps are preserved.
-game_data_root = "$gameRoot"
-render_target_path_d3d12 = "rtv"
-rtv_color_depth_ownership_mode = 8
-execute_unclipped_draw_vs_on_cpu = true
-d3_frame_limit = 120
-vsync = false
-draw_resolution_scale_x = 1
-draw_resolution_scale_y = 1
-present_effect = "fsr"
-fullscreen = true
-mnk_mode = true
-mnk_mouse = false
-mnk_cursor_visible = true
-user_language = $($locale.langId)
-user_country = $($locale.countryId)
-"@
-Set-Content -LiteralPath $TOML -Value $tomlContent -Encoding utf8
-
 Set-Content -LiteralPath $DONE -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding utf8
-
-# ---------------------------------------------------------------------------
-# Install the bundled starter save (optional convenience so players can begin
-# with characters ready to go). The port can now also create new heroes from
-# scratch, so this is not required. Copy it into Documents\diablo3 only if the
-# user does not already have one there - never overwrite existing saves.
-# ---------------------------------------------------------------------------
-
-$saveMsg = ""
-$saveSrc = Join-Path $ROOT "Savegame (copy to Documents)\diablo3"   # contains B13EBABEBABEBABE
-if (Test-Path (Join-Path $saveSrc "B13EBABEBABEBABE")) {
-    $docsDiablo = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "diablo3"
-    $targetXuid = Join-Path $docsDiablo "B13EBABEBABEBABE"
-    if (Test-Path $targetXuid) {
-        $saveMsg = "Existing save found in Documents\diablo3 - kept as-is."
-    } else {
-        Write-Step "Installing starter save game..."
-        New-Item -ItemType Directory -Path $docsDiablo -Force | Out-Null
-        Copy-Item (Join-Path $saveSrc "B13EBABEBABEBABE") $docsDiablo -Recurse -Force
-        $saveMsg = "Starter save installed to Documents\diablo3."
-    }
-}
 
 # ---------------------------------------------------------------------------
 # Done
@@ -296,7 +224,6 @@ Write-Host ""
 Write-Host "  Game data: $GAMEOUT"
 Write-Host "  CPK files: $copied found"
 Write-Host "  Language:  $($locale.name)"
-if ($saveMsg) { Write-Host "  $saveMsg" }
 Write-Host ""
 Write-Host "  The launcher will now open. Next time just run SoulsOfTheReaper.exe directly."
 Write-Host ""

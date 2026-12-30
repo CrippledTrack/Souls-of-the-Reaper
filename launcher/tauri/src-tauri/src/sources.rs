@@ -82,7 +82,14 @@ pub fn game_base(launcher_dir: &Path, managed: &Path) -> PathBuf {
     }
 }
 
-/// The folder holds what scripts/build_client.py needs.
+/// Check the build layout without imposing an SDK version on local forks.
+pub fn supports_build(root: &Path) -> bool {
+    is_complete(root)
+        && root.join("scripts/rexglue_basic.py").is_file()
+        && root.join("port/basic/rexglue.lock.json").is_file()
+}
+
+/// The folder holds a complete source checkout.
 pub fn is_complete(root: &Path) -> bool {
     root.join("port/CMakeLists.txt").is_file() && root.join("scripts/build_client.py").is_file()
 }
@@ -264,7 +271,7 @@ fn lock_sources(root: &Path, log: &dyn Fn(&str), cancelled: &dyn Fn() -> bool) -
 }
 
 /// Names the fetched commit with its release tag (a shallow fetch brings no tags), so the
-/// game's Extras version label can show it (port/CMakeLists.txt reads `git describe`).
+/// game's Extras version label can show it (port/basic/pc.cmake reads `git describe`).
 /// Best effort: the label only loses the tag when this fails, and an existing tag stays.
 pub fn tag_release(root: &Path, git: &Path, tag: &str) {
     if !root.join(".git").exists() {
@@ -458,6 +465,14 @@ mod tests {
         assert!(!is_complete(&dir));
         fs::write(dir.join("scripts/build_client.py"), "").unwrap();
         assert!(is_complete(&dir));
+        assert!(!supports_build(&dir));
+        fs::create_dir_all(dir.join("port/basic")).unwrap();
+        fs::write(dir.join("scripts/rexglue_basic.py"), "").unwrap();
+        assert!(!supports_build(&dir));
+        fs::write(dir.join("port/basic/rexglue.lock.json"), "{}").unwrap();
+        let project = dir.join("port/basic/CMakeLists.txt");
+        fs::write(&project, "find_package(rexglue 0.15.0 EXACT)").unwrap();
+        assert!(supports_build(&dir));
         let _ = fs::remove_dir_all(&dir);
     }
 

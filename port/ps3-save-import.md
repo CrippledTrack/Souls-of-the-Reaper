@@ -88,31 +88,12 @@ No Xbox content header is fabricated. The inspected SDK's content manager can
 enumerate directories without a header by constructing metadata from the path;
 complete game loading still needs validation.
 
-## Try the imported save with update
+## Imported saves
 
-```sh
-python3 scripts/run_linux.py --legacy-sdk --title-update usa --extra-features \
-  --game-dir /path/to/updated-disc \
-  --state-dir /path/to/new-ps3-import-state --vulkan_device=1
-```
+Keep imported saves separate from regular characters. The standalone
+importer is experimental. RexGlue 0.16 has no automatic import step and
+compatibility with imported saves is unverified.
 
-You can also import and launch in one command:
-
-```sh
-python3 scripts/run_linux.py --legacy-sdk --title-update usa --extra-features \
-  --game-dir /path/to/updated-disc \
-  --import-ps3-save /path/to/BLUS31437-AUTOSAVE --vulkan_device=1
-```
-
-Without `--state-dir`, this selects a separate `souls-of-the-reaper-update-ps3-import`
-application-data directory. On first launch it imports the source; later launches
-reuse the imported save without replacing subsequent gameplay progress. An
-existing directory without a matching import report is rejected. To start another
-import, select a new `--state-dir`.
-
-This uses the imported state rather than your usual update state. Future game saves
-write to that imported state. The importer never mounts the RPCS3 source as a
-writable save location.
 
 Validate character selection, inventory/equipment, stash, currency, quests,
 progression and hardcore status, then save, exit and reload. The report retains

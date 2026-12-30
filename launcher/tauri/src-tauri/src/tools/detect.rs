@@ -250,7 +250,7 @@ pub fn detect(platform: Platform, repo: &Path, cmake_choice: &str) -> ToolReport
     // clang-cl (part of the LLVM installer) builds the shader converter on Windows.
     let clang_cl = platform != Platform::Windows || lookup("clang-cl").is_some();
     let clang_found = if platform == Platform::MacOs {
-        // build_macos.py compiles with Apple's clang, whatever else is on PATH.
+        // The macOS SDK build compiles with Apple's clang, whatever else is on PATH.
         Some(PathBuf::from("/usr/bin/clang++")).filter(|p| apple_tools && p.is_file())
     } else {
         lookup("clang").zip(lookup("clang++")).map(|(_, plus)| plus).filter(|_| clang_cl)

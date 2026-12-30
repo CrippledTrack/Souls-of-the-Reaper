@@ -1,11 +1,7 @@
 // Experiment (Shadow renderer): side-by-side captures. See shadow_compare.h.
 #include "experiments/shadow_compare.h"
 
-#ifdef SOULS_SHADOW_016
 #include "stock/settings.h"
-#else
-#include <rex/logging.h>
-#endif
 
 #include <algorithm>
 #include <atomic>

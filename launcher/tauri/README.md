@@ -60,6 +60,10 @@ A Shadow-only install offers Shadow and comparison. Basic uses stock rendering.
 Shadow shares the corresponding Normal save folder. The build installs its
 shader converter in `xenosrecomp/` beside the executable.
 
+The launcher supports RexGlue 0.16.0. For local checkouts it checks the build
+files without enforcing an SDK version. Forks using other SDKs must provide
+their own compatibility with the current build commands and launch settings.
+
 ### Without a checkout
 
 On Linux, [build the launcher-only AppImage](../../docs/building-the-launcher.md#linux-launcher-only-appimage)

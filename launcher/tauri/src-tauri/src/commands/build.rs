@@ -100,12 +100,12 @@ pub async fn start_build(
         }
         fetched?;
     }
+    if !sources::supports_build(&repo) {
+        return Err(msg!("err.build.missingBuildFiles"));
+    }
     // A shallow fetch brings no tags: name the stable release for the game's version label.
     if let (Some(tag), Some(git)) = (target.tag.as_deref(), tool_path("git")) {
         sources::tag_release(&repo, &git, tag);
-    }
-    if !repo.join("scripts/rexglue_basic.py").is_file() || !repo.join("port/basic/rexglue.lock.json").is_file() {
-        return Err(msg!("err.build.requires016"));
     }
     let python = tool_path("python").unwrap_or_default();
     let report = if fetch { tools::detect(host.platform, &repo, &request.cmake) } else { report };

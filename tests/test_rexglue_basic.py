@@ -157,7 +157,7 @@ class RexGlueBasicTests(unittest.TestCase):
         self.assertNotIn("converter", status)
 
     def test_sdk_identity_is_separate(self):
-        args = argparse.Namespace(legacy_sdk=False, sdk_prefix=self.root)
+        args = argparse.Namespace(sdk_prefix=self.root)
         with patch.object(basic, "PREFIX", self.root), patch.object(build_client, "WINDOWS", False):
             self.assertEqual(build_client.sdk_state(args), "missing")
             (self.root / "bin").mkdir()
@@ -168,12 +168,12 @@ class RexGlueBasicTests(unittest.TestCase):
             self.assertEqual(build_client.sdk_state(args), "stale")
             stamp.write_text(json.dumps(basic.build_identity()))
             self.assertEqual(build_client.sdk_state(args), "current")
-            stamp.write_text(json.dumps(build_client.sdk_patches.lock()))
+            stamp.write_text(json.dumps({"commit": "outdated"}))
             self.assertEqual(build_client.sdk_state(args), "stale")
 
     def test_launch_matches_overlay_and_respects_runtime_overrides(self):
         args = argparse.Namespace(basic=True, game_dir=self.game, state_dir=self.root,
-                                  title_update=None, probe=False, render_smoke=False)
+                                  title_update=None)
         base = run_linux.launch_command(args, [])
         self.assertIn("--title.entry=Default.xex", base)
         self.assertIn("--runtime.title_memory_mb=0", base)
@@ -187,9 +187,9 @@ class RexGlueBasicTests(unittest.TestCase):
         self.assertNotIn("--runtime.title_memory_mb=0", update)
 
     def test_normal_and_extras_share_a_host_and_only_extras_loads_saved_options(self):
-        args = argparse.Namespace(basic=False, legacy_sdk=False, extra_features=False,
+        args = argparse.Namespace(basic=False, extra_features=False,
                                   plain=False, game_dir=self.game, state_dir=self.root,
-                                  title_update=None, probe=False, render_smoke=False)
+                                  title_update=None)
         (self.root / "pc-settings.ini").write_text("window_mode=1\nrender_scale=2\n")
         normal = run_linux.launch_command(args, [])
         self.assertEqual(Path(normal[0]), basic.host_dir(False, False) / "diablo3")
@@ -214,7 +214,7 @@ class RexGlueBasicTests(unittest.TestCase):
         status = json.loads(output.call_args.args[0])
         self.assertEqual(status["commit"], basic.lock()["commit"])
         self.assertEqual(status["converter"]["state"], "missing")
-        args = argparse.Namespace(shadow=True, legacy_sdk=False, game_dir=self.game,
+        args = argparse.Namespace(shadow=True, game_dir=self.game,
                                   game_dir_update=None, sdk_prefix=self.root, jobs=2,
                                   cmake="cmake", regenerate=False)
         with patch.object(build_client, "WINDOWS", False), patch.object(build_client, "MACOS", False), \
@@ -224,9 +224,9 @@ class RexGlueBasicTests(unittest.TestCase):
         self.assertEqual(build_client.variant_build_dir(args, "update"), basic.build_dir(True) / "shadow")
 
     def test_shadow_renderer_modes_and_saved_scale(self):
-        args = argparse.Namespace(basic=False, legacy_sdk=False, extra_features=True, shadow=True,
+        args = argparse.Namespace(basic=False, extra_features=True, shadow=True,
                                   plain=False, game_dir=self.game, state_dir=self.root,
-                                  title_update=None, probe=False, render_smoke=False)
+                                  title_update=None)
         (self.root / "pc-settings.ini").write_text("render_scale=2\n")
         solo = run_linux.launch_command(args, [])
         self.assertEqual(Path(solo[0]), basic.shadow_host_dir(False) / "diablo3")
@@ -248,7 +248,7 @@ class RexGlueBasicTests(unittest.TestCase):
 
     def test_force_codegen_once_per_title_in_either_host_order(self):
         args = argparse.Namespace(game_dir=self.game, game_dir_update=None, sdk_prefix=self.root, jobs=2,
-                                  cmake="cmake", legacy_sdk=False, regenerate=True)
+                                  cmake="cmake", regenerate=True)
         with patch.object(build_client, "WINDOWS", False), patch.object(build_client, "MACOS", False), \
                 patch.object(build_client, "run") as run:
             for variant in ("base-plain", "update", "base", "update-plain"):
@@ -256,14 +256,13 @@ class RexGlueBasicTests(unittest.TestCase):
         self.assertEqual(["--regenerate" in call.args for call in run.call_args_list],
                          [True, True, False, False])
 
-    def test_stock_normal_build_skips_shadow_and_legacy_codegen(self):
+    def test_normal_build_skips_shadow(self):
         with patch.object(build_client, "HOST", "linux"), patch.object(build_client, "WINDOWS", False), \
                 patch.object(build_client, "MACOS", False), patch.object(build_client, "base_ready", return_value=True), \
                 patch.object(build_client, "update_ready", return_value=True), \
                 patch.object(build_client, "missing_tools", return_value=[]), \
                 patch.object(build_client, "check_free_space"), patch.object(build_client, "sdk_installed", return_value=True), \
                 patch.object(build_client, "converter_state", side_effect=AssertionError), \
-                patch.object(build_client.codegen_title_update, "stamp_current", side_effect=AssertionError), \
                 patch.object(build_client, "run") as run:
             build_client.main(["--variants", "base,update", "--no-sdk-download"])
         self.assertEqual(run.call_count, 2)
@@ -276,7 +275,6 @@ class RexGlueBasicTests(unittest.TestCase):
         for flags, folder, saves in [
             ([], f"{basic.NATIVE_PLATFORM}-basic-016/normal", "souls-of-the-reaper-normal-016"),
             (["--basic"], f"{basic.NATIVE_PLATFORM}-basic-016", "souls-of-the-reaper-basic-016"),
-            (["--legacy-sdk"], "linux-amd64-relwithdebinfo", "souls-of-the-reaper"),
         ]:
             with self.subTest(flags=flags), patch.object(sys, "argv", ["run_linux.py", "--game-dir", str(self.game), *flags]), \
                     patch.dict(os.environ, XDG_DATA_HOME=str(self.root)), \
@@ -288,11 +286,33 @@ class RexGlueBasicTests(unittest.TestCase):
             command = run_linux.launch_command(args, extra)
             self.assertEqual(Path(command[0]), basic.ROOT / "port/out/build" / folder / "diablo3")
             self.assertEqual(args.state_dir, self.root / saves)
-            self.assertEqual("--runtime.title_memory_mb=0" in command, not args.legacy_sdk)
+            self.assertIn("--runtime.title_memory_mb=0", command)
 
-    def test_legacy_rejects_stock_only_modes(self):
+    def test_removed_sdk_flag_is_rejected(self):
         for mode in ["--native-variants", "--shared-guest", "--shadow"]:
             with patch.object(build_client, "HOST", "linux"), patch("sys.stderr"), \
                     self.assertRaises(SystemExit) as error:
                 build_client.main(["--legacy-sdk", mode, "--print-sdk-status"])
             self.assertEqual(error.exception.code, 2)
+
+    def test_linux_runner_rejects_retired_flags_before_launch(self):
+        for flag in ["--legacy-sdk", "--probe", "--render-smoke", "--profile", "--import-ps3-save"]:
+            with self.subTest(flag=flag), patch.object(sys, "argv", ["run_linux.py", flag]), \
+                    patch("sys.stderr"), patch.object(run_linux, "launch_command") as launch, \
+                    self.assertRaises(SystemExit) as error:
+                run_linux.main()
+            self.assertEqual(error.exception.code, 2)
+            launch.assert_not_called()
+
+    def test_update_save_directory_preserves_tu2_fallback_and_explicit_override(self):
+        (self.root / "souls-of-the-reaper-tu2").mkdir()
+        for flags, expected in [
+            ([], "souls-of-the-reaper-tu2-normal-016"),
+            (["--state-dir", str(self.root / "chosen")], "chosen"),
+        ]:
+            argv = ["run_linux.py", "--title-update", "usa", *flags]
+            with patch.object(sys, "argv", argv), patch.dict(os.environ, XDG_DATA_HOME=str(self.root)), \
+                    patch.object(run_linux, "launch_command", return_value=[str(self.root / "missing")]) as launch, \
+                    patch("sys.stderr"), self.assertRaises(SystemExit):
+                run_linux.main()
+            self.assertEqual(launch.call_args.args[0].state_dir, self.root / expected)

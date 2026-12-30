@@ -256,7 +256,7 @@ export default {
   "err.build.noSources": "This launcher cannot fetch its sources. Build from a Souls of the Reaper source checkout.",
   "err.build.missingTools": "Missing build tools: {tools}.",
   "err.build.sourcesNotApproved": "The game sources are not downloaded yet. Approve the download to continue.",
-  "err.build.requires016": "Building requires sources with ReXGlue 0.16.0 support.",
+  "err.build.missingBuildFiles": "The source checkout is missing required build scripts or the SDK lockfile.",
   "err.build.sdkNotApproved": "Required build dependencies are missing or outdated. Check tools and approve the download to continue.",
   "err.build.python": "Unable to start Python 3: {detail}. Install Python 3 to build the game.",
   "err.build.failed": "Build failed.",

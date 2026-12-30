@@ -15,7 +15,7 @@ verified USA update build:
   `Xbox 360 Console`, `Xbox 360` and `Xbox360` wording with `PC`.
   Other localized wording is preserved.
 
-- A `--pc_button_glyphs=playstation` option (default `xbox`) that shows
+- A `--pc.button_glyphs=playstation` option (default `xbox`) that shows
   PlayStation button prompts and the PS3 controller picture on the controller
   layout screen. It uses the PS3 icon sheet and controller picture shipped in
   the game's CPKs (`ps3` is accepted as an alias). The game finds the Xbox
@@ -24,17 +24,13 @@ verified USA update build:
   entering a play session. With `playstation` it does not depend on which
   controller is plugged in.
 
-  `--pc_button_glyphs=auto` learns both sets the same way and picks the set when
+  `--pc.button_glyphs=auto` learns both sets the same way and picks the set when
   the glyphs load at startup: PlayStation prompts for a Sony pad (USB vendor
   `054C`, or a DualShock/DualSense/PS name), Xbox prompts for anything else, or
   when no pad is connected yet. It also checks about once a second whether
   player 1 moved to another kind of pad, but that switch has not been seen
   working in game: with a single PS4 pad nothing ever triggers it, and the
-  keyboard may not count as player 1's device for this check. It needs an SDK built with
-  `patches/common/rexglue-pad-family.patch`, which makes the input system record
-  each player's pad type. Only the two data pointers the slots already held are
-  swapped, and if the game has replaced a slot's data, automatic switching stops
-  and the current prompts stay.
+  keyboard may not count as player 1's device for this check.
 
   Known limits:
   - On the controller layout screen the arrows and labels are the 360 layout
@@ -53,8 +49,8 @@ verified USA update build:
 ## Build-time and run-time switches
 
 The build scripts compile the features into the normal executable, but they
-stay **off at launch** until the `extra_features` cvar is set
-(`--extra_features=true`; the run scripts and graphical launcher do this for
+stay **off at launch** until the `pc.extra_features` cvar is set
+(`--pc.extra_features=true`; the run scripts and graphical launcher do this for
 `--extra-features` / `-ExtraFeatures` / "Base + Extras"). Without it every hook
 hands straight back to the original game function, so the game keeps its
 existing menus, autosave wording and version label, and one executable serves
@@ -89,122 +85,17 @@ address of that global selects the profile for signatures and structure
 offsets. The two profiles must have distinct owner addresses. Signature and
 string checks run on first use and reset on title unload.
 
-To compile **without** any of the extra code, build a plain executable with
-`--no-extra-features`. It is written to a
-`-plain` directory next to the normal one. Direct CMake builds choose with
-`-DSOULS_ENABLE_EXTRA_FEATURES=ON|OFF` (default `OFF`).
-
-## Windows
-
-Build and launch (the build script handles the SDK, codegen and generated-code
-patches; see the main README):
-
-```powershell
-python scripts\build_windows.py --build-sdk --game-dir game
-pwsh -File scripts\run_windows.ps1 -ExtraFeatures
-```
-
-The binary is
-`port\out\build\win-amd64-relwithdebinfo\diablo3.exe`; a `--no-extra-features` build goes to
-`win-amd64-plain-relwithdebinfo`.
-
-The source-build launch script defaults to `game\` and `Documents\diablo3`.
-Use `-GameDir` and `-UserDataRoot` to select other directories. `-ResScale 2`
-explicitly overrides the saved in-game selection for that launch. The graphical
-launcher lists the executable twice, as `Base` and `Base + Extras`; the second
-adds `--extra_features=true`. Launching the executable directly needs that
-flag too. For an extras build the launcher also shows a **Button Icons** row
-(`Xbox`, `PlayStation` or `Auto`) that sets `--pc_button_glyphs`.
-
-## Legacy Linux builds
-
-For the current SDK see [Linux builds with RexGlue 0.16.0](../docs/building-the-game.md#linux-builds-with-rexglue-0160).
-
-After installing the Linux SDK and generating the base-disc sources:
-
-```sh
-python3 scripts/build_linux.py --legacy-sdk \
-  --game-dir /path/to/extracted/disc
-python3 scripts/run_linux.py --legacy-sdk --extra-features \
-  --game-dir /path/to/extracted/disc --vulkan_device=1
-```
-
-Use `--sdk-prefix /path/to/installed/sdk` to reuse an existing SDK. Omit
-`--skip-codegen` for the first build or after changing codegen inputs.
-The executable is
-`port/out/build/linux-amd64-relwithdebinfo/diablo3`; `--no-extra-features` builds
-`port/out/build/linux-amd64-plain-relwithdebinfo/diablo3` instead (run it with
-`run_linux.py --plain`).
-For direct CMake builds on either platform, use a separate build directory and
-pass `-DSOULS_ENABLE_EXTRA_FEATURES=ON` and
-`-DSOULS_BASE_XEX=/path/to/extracted/disc/Default.xex`. Generate and patch that
-platform's sources first. CMake verifies the executable hash and required
-hook function mappings.
-
-The user-data directory is the one selected by `--state-dir` or
-`--user_data_root`. With `--extra-features`, `run_linux.py` reads the
-`render_scale` value from `pc-settings.ini` there and supplies
-`--resolution_scale=N` at startup. Without it the file is ignored. A missing
-executable produces an error rather than launching a different build.
-
-### Linux image scaling
-
-`patches/linux/rexglue-present-effects.patch` (applied by `build_linux.py
---build-sdk`) compiles the SDK's built-in spatial present effects into the
-Vulkan presenter. They change only how the rendered image is scaled to the
-window, not the internal resolution:
-
-```sh
-python3 scripts/run_linux.py --legacy-sdk --extra-features --present_effect=fsr \
-  --window_width=1920 --window_height=1080
-```
-
-`--present_effect` is `bilinear` (default, plain stretch), `cas` or `fsr`
-(FSR 1.0 EASU+RCAS). `fsr2` and `fsr3` need the external FidelityFX runtime and
-are not available. The graphical launcher exposes the choice as Image Scaling.
-An SDK built before this patch does not know the flag; rebuild it with
-`--build-sdk`.
-
-### Linux update
-
-Use the staged update executable and assets:
-
-```sh
-python3 scripts/build_linux.py --legacy-sdk --title-update usa \
-  --sdk-prefix /path/to/rexglue-install \
-  --game-dir /path/to/updated-disc \
-  --cmake /path/to/cmake
-python3 scripts/run_linux.py --legacy-sdk --title-update usa --extra-features --vulkan_device=1 \
-  --game-dir /path/to/updated-disc
-```
-
-The binary is `port/out/build/linux-amd64-update-relwithdebinfo/diablo3`
-(`linux-amd64-update-plain-relwithdebinfo` with `--no-extra-features`). It uses the
-update user-data directory, and ignores the saved render scale unless launched
-with `--extra-features`. For direct
-CMake builds, enable both `SOULS_TITLE_UPDATE` and `SOULS_ENABLE_EXTRA_FEATURES`
-and set `SOULS_BASE_XEX` to the patched update `Default.xex`. Its required SHA-256 is
-`447652ffa8abe4c7b8bed590a3887efc23e1181fd836b7a3192b8a2a37ddf80f`.
-On Windows the title update uses the same shared codegen and hooks.
+Build with `python3 scripts/build_client.py --basic` for a separate executable
+without PC features or Shadow. See [build instructions](../docs/building-the-game.md)
+for the staged executable names and platform requirements.
 
 ## Saved settings and game behavior
 
-The optional game itself reads the selection from its resolved user-data
-directory before graphics setup, so direct executable launches work too.
-Normal builds omit this startup behavior. On Linux, the optional app loads
-the GPU plugin before applying settings, because the plugin registers the
-resolution cvars.
-
-The saved setting takes effect after closing and relaunching the optional
-build. The GPU caches are initialized at startup; the menu does not change
-resolution live. Explicit `--resolution_scale`, `--draw_resolution_scale_x`
-or `--draw_resolution_scale_y` arguments passed through the Linux launch script
-override the saved setting. Windows uses `-ResScale` for the same purpose.
-When launching the optional executable directly, add
-`--pc_use_saved_render_scale=false` alongside explicit scale arguments to
-override the menu selection. This flag exists only in optional builds.
-The tooltip displays the active axis scales and saved selection. A failed
-save keeps the previous selection and reports an error.
+The launcher and Linux run script apply the saved resolution when starting
+Extras. To override it for one launch, pass `--gpu.resolution_scale_x=2`
+and `--gpu.resolution_scale_y=2` through the Linux script or use
+`-ResScale 2` with the Windows script. The game applies changes to
+resolution at the next launch.
 
 Settings are written to a temporary file and replaced on success. Windows uses
 [MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)
@@ -231,11 +122,11 @@ the UI thread. The current mode is synchronized with F11 when initializing the
 selector. Fullscreen uses the SDK's borderless window mode; there is no separate
 exclusive-fullscreen choice.
 
-On Linux, explicit `--fullscreen=true` or `--fullscreen=false` passed through
+On Linux, explicit `--ui.fullscreen=true` or `--ui.fullscreen=false` passed through
 `run_linux.py --extra-features` overrides the saved preference for that launch.
 On Windows, use `run_windows.ps1 -ExtraFeatures -WindowMode Windowed` or
 `-WindowMode Borderless`. Direct executable launches can override the preference
-with `--pc_use_saved_window_mode=false --fullscreen=true` (or `false`).
+with `--ui.fullscreen=true` (or `false`).
 
 Tests cover window-mode persistence (invalid values, failed saves) and Linux
 launch overrides. The selector hooks themselves have no automated test.

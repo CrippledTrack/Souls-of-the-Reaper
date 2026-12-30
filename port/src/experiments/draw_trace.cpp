@@ -10,12 +10,7 @@
 #include "experiments/guest_addresses.h"
 #include "shadow_renderer.h"
 
-#ifdef SOULS_SHADOW_016
 #include "stock/settings.h"
-#else
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#endif
 
 #include <algorithm>
 #include <array>
@@ -239,9 +234,6 @@ D3_HOOK(D3_FN_DRAW_INDEXED) {
                         ctx.r5.u32, ctx.r6.u32, ctx.r7.u32});
   }
   d3::shadow::OnGuestDraw(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32);
-  // --shadow_renderer_only: the Vulkan renderer has the draw; ReXGlue's GPU gets nothing.
-  if (d3::shadow::SkipGuestRendering())
-    return;
   D3_ORIGINAL(D3_FN_DRAW_INDEXED)(ctx, base);
 }
 
@@ -256,9 +248,6 @@ D3_HOOK(D3_FN_DRAW) {
                         ctx.r5.u32, ctx.r6.u32, ctx.r7.u32});
   }
   d3::shadow::OnGuestAutoIndexDraw(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
-  // --shadow_renderer_only: the Vulkan renderer has the draw; ReXGlue's GPU gets nothing.
-  if (d3::shadow::SkipGuestRendering())
-    return;
   D3_ORIGINAL(D3_FN_DRAW)(ctx, base);
 }
 
@@ -299,9 +288,6 @@ D3_HOOK(D3_FN_CLEAR) {
                         ctx.r5.u32, ctx.r6.u32, ctx.r7.u32});
   }
   d3::shadow::OnGuestClear(base, ctx);
-  // --shadow_renderer_only: the Vulkan renderer has the clear; ReXGlue's GPU gets nothing.
-  if (d3::shadow::SkipGuestRendering())
-    return;
   D3_ORIGINAL(D3_FN_CLEAR)(ctx, base);
 }
 
@@ -328,9 +314,6 @@ D3_HOOK(D3_FN_RESOLVE) {
                 LoadBe32(base, device + 10376), object);
   }
   d3::shadow::OnGuestResolve(base, before);
-  // --shadow_renderer_only: the Vulkan renderer has the resolve; ReXGlue's GPU gets nothing.
-  if (d3::shadow::SkipGuestRendering())
-    return;
   D3_ORIGINAL(D3_FN_RESOLVE)(ctx, base);
   if (trace) {
     std::string copy;

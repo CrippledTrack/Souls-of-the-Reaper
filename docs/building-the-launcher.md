@@ -122,7 +122,8 @@ build.
 [`installer/SoulsOfTheReaper.iss`](../installer/SoulsOfTheReaper.iss) is an Inno Setup script that packages the game binaries and extracts game data from a user-supplied disc image during install:
 
 ```powershell
+python scripts/build_client.py --variants base
 ISCC.exe installer\SoulsOfTheReaper.iss
 ```
 
-The installer packages `launcher\tauri\src-tauri\target\release\sotr-launcher.exe` as `SoulsOfTheReaper.exe`, so run `npm run build` in `launcher/tauri` first (it also generates the installer icon, `src-tauri\icons\icon.ico`).
+The installer reads the Base executable, 0.16 marker and DLLs from `game/bin/windows-x64/`. It packages `launcher\tauri\src-tauri\target\release\sotr-launcher.exe` as `SoulsOfTheReaper.exe`, so run `npm run build` in `launcher/tauri` first (it also generates the installer icon, `src-tauri\icons\icon.ico`).

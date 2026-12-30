@@ -1,13 +1,12 @@
 # Building the game
 
 The game is an AOT recompilation of the Xbox 360 executable. The
-[default Linux build](#linux-builds-with-rexglue-0160) uses the RexGlue submodule.
-The older patched builds use [a separate SDK pin](../port/base/rexglue.lock.json).
+build uses the pinned [RexGlue 0.16.0 submodule](../third_party/rexglue-sdk).
 
 1. Extract the disc image into `game/` (verifying `Default.xex`).
 2. Optionally stage Title Update as a small overlay in `game/update/`.
-3. Prepare and install the selected SDK under `tools/` (one-time).
-4. Generate guest code with RexGlue. Older builds also apply hand patches with `scripts/apply_generated_patches.py`.
+3. Prepare and install the pinned SDK under `tools/` (one-time).
+4. Generate guest code with RexGlue.
 5. Compile under `port/out/build/` and stage runtime files under the chosen game folder’s `bin/` directory.
 
 Every step is skipped when its output already exists, so an interrupted build can be resumed with the same command. Budget roughly 15 GiB of disk for a first build with update, and 12+ minutes for the first SDK build and codegen.
@@ -57,7 +56,8 @@ Shared guest builds with separate executables remain Linux-only.
 - Git and Python 3
 - Ninja (shipped with the Visual Studio CMake workload)
 
-`scripts/build_windows.py` adds the default install folders of Clang, CMake and Ninja to `PATH` if they are missing. It stops with `Not found on PATH: ...` if something is still unavailable. Run it from a regular PowerShell; Visual Studio's folder is only searched at the default `2022\Community` location, so for other editions put CMake and Ninja on `PATH` yourself.
+On Windows the build client searches the default LLVM and Visual Studio 2022
+Community folders. For other editions put CMake and Ninja on PATH.
 
 ### One command (from the disc image)
 
@@ -67,31 +67,22 @@ python scripts\build_client.py --iso C:\path\to\disc.iso --title-update C:\path\
 
 Drop `--title-update` for a base-only build. `--variants base,update,base-plain,update-plain` selects which executables to compile (`-plain` omits the optional PC features). `--check` validates inputs and lists the remaining steps without building.
 
-### Legacy Windows build and launch
-
-If you already have an extracted disc in `game\`:
-
-```powershell
-python scripts\build_windows.py --build-sdk --game-dir game
-```
-
-- `--build-sdk` clones, patches and builds the SDK (`tools\rexglue-sdk-win`, installed to `tools\rexglue-install-win`). Omit it on later builds. Each run resets the checkout to the pinned commit before patching, so local edits there are discarded.
-- `--skip-codegen` reuses generated sources, for when only host code (`port\src`) changed. It fails if they were generated from a different executable, manifest, `config/*.toml`, SDK commit or code-generator patch (recorded in `port\generated\<variant>\codegen-inputs.json`).
-- `--title-update usa` builds the update executable (needs the staged overlay, see the [update guide](../port/title_updates/update/README.md)).
-- `--no-extra-features` compiles without the optional PC features.
-- `--jobs N` sets build parallelism (default: CPU count).
-
-Output: `port\out\build\win-amd64-relwithdebinfo\diablo3.exe`
-
-The SDK is patched with `patches/common/*`, `patches/systemlink/*` and `patches/windows/*`. The Direct3D 12 and Vulkan renderers are compiled into the same executable and chosen at launch.
-
 ### Run
 
+The launcher and `scripts/run_windows.ps1` read the staged 0.16 build records
+in `game/bin/windows-x64/`. The script defaults to Direct3D 12. For Vulkan
+choose `-Backend vulkan` and optionally `-VulkanPath fsi` on hardware with
+fragment shader interlock. Use the launcher for Shadow.
+
 ```powershell
-pwsh -File scripts\run_windows.ps1 -ExtraFeatures
+./scripts/run_windows.ps1 -ExtraFeatures
+./scripts/run_windows.ps1 -TitleUpdate usa -Backend vulkan
+./scripts/run_windows.ps1 -Plain
 ```
 
-Useful flags: `-Backend vulkan` (default is Direct3D 12), `-VulkanPath fsi|host`, `-VulkanDevice N`, `-Username "Name"` (max 15 characters). Saves go to `Documents\diablo3`.
+The script prefers the launcher's existing save directory and retains its
+previous Documents folder fallback, including `diablo3-tu2`. Pass
+`-UserDataRoot` to choose a directory explicitly.
 
 ## Linux
 
@@ -124,10 +115,6 @@ host and fall back to the build tree. Passing `--native-variants` or
 `--shared-guest` to the run script selects that exact combination and keeps
 its existing save directory convention. Saves stay outside `game/bin/`.
 
-Legacy builds install under `game/bin/<platform>/legacy/<build-name>/`.
-The Linux and Windows run scripts check this location before the build tree.
-The 0.16 launcher ignores legacy binaries.
-
 ### Linux builds with RexGlue 0.16.0
 
 Linux game builds, launches and SDK status checks use the
@@ -135,9 +122,6 @@ Linux game builds, launches and SDK status checks use the
 the Tauri Build panel. A plain build targets Base with Vulkan, with PC
 features available through `--extra-features` at launch. Shadow,
 native variants and shared compilation remain optional.
-
-For the older patched Linux runtime, pass `--legacy-sdk` to both build
-and run commands. Asset-free diagnostics select that SDK automatically.
 
 The first Linux build initializes `third_party/rexglue-sdk` and its nested
 dependencies automatically. To fetch them ahead of time, run
@@ -168,7 +152,7 @@ Git builds read the SDK revision from the parent repository's index, even
 before submodule initialization. When upgrading, stage the new submodule
 revision and update [the fallback lock](../port/basic/rexglue.lock.json)
 for source archives and launcher detection without Python. CI checks that
-the two agree. The legacy Shadow build still uses the patched checkout.
+the two agree.
 
 Default save directories now end in `-normal-016` or `-basic-016`. To continue
 an existing character, copy the corresponding 0.15 user directory to the new
@@ -526,63 +510,12 @@ isolated converter workspace and stages them beside XenosRecomp. Basic,
 Normal and Extras builds without Shadow skip DXC.
 
 Run `python3 scripts/build_client.py --print-sdk-status` to check the default
-SDK install. Add `--shadow` to include XenosRecomp or `--legacy-sdk` to
-inspect the patched SDK and its converter.
-
-### Legacy Linux builds
-
-The following examples use the older SDK and its patched code generation.
-For standard Linux builds follow the [0.16.0 instructions](#linux-builds-with-rexglue-0160).
-
-#### One command (from the disc image)
-
-```sh
-python3 scripts/build_client.py --legacy-sdk --iso /path/to/disc.iso \
-  [--title-update /path/to/title-update] \
-  [--variants base,update,base-plain,update-plain]
-```
-
-#### Step by step
-
-```sh
-# Optional: extract the disc (existing files are verified)
-python3 scripts/extract_disc.py /path/to/disc.iso game
-
-# Clone the pinned SDK, patch/build/install it, run codegen and compile
-python3 scripts/build_linux.py --legacy-sdk --build-sdk
-
-python3 scripts/run_linux.py --legacy-sdk
-```
-
-- Use `--game-dir /path/to/extracted/disc` to point at a disc extracted elsewhere.
-- Use `--sdk-prefix /path/to/installed/sdk` to reuse an installed SDK. It must already include the tracked patches in `patches/common/`; `--build-sdk` is what applies them.
-- `--skip-codegen`, `--title-update usa`, `--no-extra-features` and `--jobs N` behave as on Windows.
-- `--probe` builds the asset-free GPU diagnostics instead of the game.
-
-Output: `port/out/build/linux-amd64-relwithdebinfo/diablo3`. Saves, logs and caches live in `$XDG_DATA_HOME/souls-of-the-reaper` (default `~/.local/share/souls-of-the-reaper`); override with `--state-dir`.
-
-More run options, diagnostics and input notes are in the [Linux integration notes](../port/base/README.md).
-
-## Patched SDK outputs and variants
-
-| Variant | Directory under `port/out/build/` |
-| --- | --- |
-| Base | `<platform>-amd64-relwithdebinfo` |
-| update | `<platform>-amd64-update-relwithdebinfo` |
-| Base, no extras | `<platform>-amd64-plain-relwithdebinfo` |
-| update, no extras | `<platform>-amd64-update-plain-relwithdebinfo` |
-
-`<platform>` is `win` or `linux`. Normal builds contain the optional [PC features](../port/extra-features.md); they are switched on at launch with `--extra_features` (`-ExtraFeatures` in `run_windows.ps1`).
-
-## Patched SDK build speed
-
-`build_client.py` reports its steps one after another, but starts work that does not depend on the step before it early: the SDK and the shader converter are fetched and built while the disc is extracted and the update applied, and the second game version's generated sources are written while the first one compiles. Each early task's output is held back until its own step, so the log (and the launcher's progress) still reads in order; cancelling the build stops them too. Other time savers: SDK submodules are fetched at their pinned commits only (`--depth 1`, eight at a time), `patches/common/rexglue-discover-index.patch` speeds up codegen's Discover phase, the generated `*_register.cpp` is rewritten into a loop over the function table (`scripts/apply_generated_patches.py`), and Linux links the game with `lld` when `ld.lld` is installed.
+SDK install. Add `--shadow` to include XenosRecomp.
 
 ## Troubleshooting
 
 - **`SHA-256 mismatch` / `Default.xex missing`**: only the unmodified USA Ultimate Evil Edition disc (and USA update) is supported at this time.
-- **Interrupted or failed SDK build, or a new SDK pin**: rerun with `--build-sdk`. The checkout is fetched if needed and reset to the pinned commit, then patched from scratch.
+- **Interrupted SDK build** — rerun `scripts/build_client.py`. Resolve local submodule edits first. Patches are applied to an isolated copy.
 - **Interrupted disc or update extraction**: rerun the same command. Partly written files (`*.part`) are resumed; a file whose content differs from the disc is reported and left alone.
-- **Stale generated code after pulling changes** to manifests, `config/*.toml`, the SDK pin or code-generator patches: `build_client.py` and the launcher regenerate automatically; with `build_*.py`, rerun without `--skip-codegen`.
-- **Windows and Linux SDKs are separate** (`tools/rexglue-sdk-win` vs `tools/rexglue-sdk-linux`); do not share a prefix between them. Generated sources in `port/generated/` are shared.
-- **Tests**: `python3 -m unittest discover -s tests -p test_linux_tools.py`
+- **Stale generated code** — pass `--regenerate` to force RexGlue to regenerate the selected titles.
+- **Tests** — run `python3 -m unittest discover -s tests`.

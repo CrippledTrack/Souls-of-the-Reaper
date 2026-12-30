@@ -36,47 +36,6 @@ python3 scripts/run_linux.py --title-update usa
 
 For GPU selection pass `--gpu.vulkan.device=1` at launch.
 
-### Legacy Linux runtime
-
-Stage the update with the staging command below. By default this creates the
-`game/update/` overlay described above; a separate disc directory (the older
-layout) is also supported, and the examples below use one. The original disc and
-update package remain intact. `applied-update-manifest.json` records input and
-output hashes and verified source compatibility.
-
-Build and run from the Souls of the Reaper repository:
-
-```sh
-python3 scripts/build_linux.py --legacy-sdk --title-update usa \
-  --sdk-prefix /path/to/rexglue-install \
-  --game-dir /path/to/updated-disc \
-  --cmake /path/to/cmake
-python3 scripts/run_linux.py --legacy-sdk --title-update usa --vulkan_device=1 \
-  --game-dir /path/to/updated-disc
-```
-
-After codegen, `--skip-codegen` reuses update sources only if they were generated
-from the same executable, manifest, function hints, SDK commit and code-generator
-patches (recorded in `port/generated/update/codegen-inputs.json`). Output is `port/out/build/linux-amd64-update-relwithdebinfo/diablo3`;
-generated sources are in `port/generated/update`. The launcher's default
-user-data directory is `$XDG_DATA_HOME/souls-of-the-reaper-update` or
-`~/.local/share/souls-of-the-reaper-update`; `--state-dir` can override it.
-Both launch modes verify the executable hash to prevent using one build with
-the other executable. With the overlay layout, `game/` is the game root and
-`game/update` is mounted as `update:`. With the older full-copy layout, update
-files are already merged into the staged disc, and the launcher mounts that
-folder as both `game:` and `update:` so the guest can find the patch CPKs. Either
-way the staged folder contains no XEXP, so the executable is not patched a second time.
-
-Keyboard input and F11 work through the shared application/SDK controls.
-Mouse input remains opt-in with `--mnk_mouse=true`. Add `--extra-features` to the launch command for the Video
-render-resolution selector, PC autosave wording, and ` + Extras` version suffix.
-The code is built into the normal `linux-amd64-update-relwithdebinfo/diablo3` under
-`port/out/build`; `--no-extra-features` at build time produces
-`linux-amd64-update-plain-relwithdebinfo` without it. Both use the same update user-data directory. See the
-[extra-feature audit](extra-features-audit.json) and
-[feature documentation](../../extra-features.md). Windows builds use the shared update codegen and hooks.
-
 ## Reproduce staging
 
 `scripts/build_client.py --iso ... --title-update /path/to/title-update` runs
@@ -116,14 +75,6 @@ before publishing the staged directory. Existing outputs are not overwritten.
 
 ## Address changes
 
-The shared guest fixes move as follows:
-
-| Hook | Base disc | update |
-| --- | --- | --- |
-| setjmp | `0x831583B0` | `0x83161AD0` |
-| longjmp | `0x83158680` | `0x83161DA0` |
-| menu Exit | `0x82632E00` | `0x826374E8` |
-
 [`relocations.json`](relocations.json) records the relocated function hints.
 Code-context matching locates most entries; special cases are identified in
 the record. All leaf hints have code-pointer references in the update read-only
@@ -131,27 +82,6 @@ data. This is static corroboration, not a runtime validation of every entry.
 The update-specific leaf extent at `0x82517CA0` includes its shared return block
 at `0x82517CB4`, resolving the analyzer's backward-branch validation failure.
 
-## Validation
-
-Source compatibility, the patched executable, and all four update CPK hashes are
-verified by the tooling, and the regression tests cover source-signature
-rejection and relocated hook patching.
-
-## Windows and shared configuration
-
-update manifests, address audits, generated sources (`port/generated/update`), and
-optional hooks are shared across host platforms. The SDK must support the
-manifest's 0.10 API. update supplies its own UI-thread exit handler on every host; it does not depend
-on the base-disc SDK exit patch.
-
-Build on Windows with the one-step script (it builds the pinned SDK, runs the
-shared update codegen and compiles the separate update executable):
-
-```powershell
-python scripts/build_windows.py --build-sdk --title-update usa --game-dir C:/games/updated-disc
-pwsh -File scripts/run_windows.ps1 -TitleUpdate usa -ExtraFeatures -GameDir C:/games/updated-disc
-```
-
-update binaries and default save directories remain separate from base
-builds on both platforms.
-
+The build verifies the source and patched executable hashes. The
+[0.16 build client](../../../scripts/build_client.py) uses these hints for
+both single-title and combined hosts on all platforms.

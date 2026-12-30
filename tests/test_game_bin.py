@@ -68,8 +68,8 @@ class GameBinTests(unittest.TestCase):
         game = self.game.rename(self.root / "Moved Game")
         folder = game_bin.bin_dir(game)
         self.assertFalse((folder / "CMakeCache.txt").exists())
-        args = argparse.Namespace(game_dir=game, state_dir=self.root / "saves", probe=False,
-                                  render_smoke=False, basic=False, plain=False, title_update=None)
+        args = argparse.Namespace(game_dir=game, state_dir=self.root / "saves",
+                                  basic=False, plain=False, title_update=None)
         self.assertEqual(Path(run_linux.launch_command(args, [])[0]), folder / "diablo3")
         self.assertEqual(game_bin.find(game, True, "normal"), folder / "diablo3")
         self.assertIsNone(game_bin.find(game, False, "normal", native=True))

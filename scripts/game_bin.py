@@ -106,21 +106,3 @@ def find(game, update, mode, native=False, shared=False):
             except (OSError, ValueError, TypeError, KeyError):
                 continue
     return max(choices)[1] if choices else None
-
-
-def stage_legacy(host, game, platform, basic):
-    """Keep older SDKs and build profiles out of the shared 0.16 runtime."""
-    folder = game / "bin" / platform / "legacy" / host.name
-    exe = "diablo3.exe" if platform == "windows-x64" else "diablo3"
-    files = {p.name: p for pattern in ("*.dll", "*.so*", "*.dylib")
-             for p in host.glob(pattern) if p.is_file()}
-    if not basic:
-        import shader_converter
-        for path in shader_converter.files():
-            # Prefer the up-to-date converter even when Ninja skipped relinking.
-            source = path if path.is_file() else host / "xenosrecomp" / path.name
-            if source.is_file():
-                files["xenosrecomp/" + path.name] = source
-    files[exe] = host / exe
-    publish(folder, files)
-    print(f"Staged {folder / exe}", flush=True)

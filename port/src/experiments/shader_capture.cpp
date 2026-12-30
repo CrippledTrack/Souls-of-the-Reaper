@@ -19,12 +19,7 @@
 #include "experiments/shadow_renderer.h"
 #include "experiments/shadow_shaders.h"
 
-#ifdef SOULS_SHADOW_016
 #include "stock/settings.h"
-#else
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#endif
 
 #include <atomic>
 #include <cstdint>

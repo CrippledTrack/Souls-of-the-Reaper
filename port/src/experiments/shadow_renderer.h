@@ -24,11 +24,6 @@ namespace d3::shadow {
 // True when --shadow_renderer or --shadow_renderer_only is set.
 bool Enabled();
 
-// --shadow_renderer_only: true when the hooks must skip the game's own draws, clears and
-// resolves themselves. Normally ReXGlue stops rendering through its gpu_host_rendering switch
-// instead and this stays false; it is the fallback for SDKs without that switch.
-bool SkipGuestRendering();
-
 // True once the Vulkan renderer draws the game window (--shadow_renderer_only after its
 // takeover); the window title then names it instead of ReXGlue's backend.
 bool HasTakenOver();

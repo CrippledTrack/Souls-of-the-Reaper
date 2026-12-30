@@ -13,7 +13,7 @@ use std::{
 /// the commit and patches an SDK was built from. None when it cannot be run.
 pub fn sdk_status_from_script(python: &Path, repo: &Path) -> Option<(Sdk, Option<Sdk>)> {
     let script = repo.join("scripts/build_client.py");
-    if !script.is_file() {
+    if !crate::sources::supports_build(repo) {
         return None;
     }
     let mut command = crate::appimage::command(python);

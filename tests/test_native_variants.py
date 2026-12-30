@@ -90,7 +90,7 @@ class NativeVariantTests(unittest.TestCase):
 
     def test_one_host_two_entries(self):
         args = argparse.Namespace(basic=True, native_variants=True, title_update=None,
-                                  game_dir=self.game, state_dir=self.root, probe=False, render_smoke=False)
+                                  game_dir=self.game, state_dir=self.root)
         base = run_linux.launch_command(args, [])
         args.title_update = "usa"
         update = run_linux.launch_command(args, [])
@@ -129,9 +129,9 @@ class NativeVariantTests(unittest.TestCase):
             self.assertIn("diablo3_pc", compile_.args)
 
     def test_combined_host_has_its_own_build_and_launch_path(self):
-        args = argparse.Namespace(basic=True, legacy_sdk=False, shared_guest=True, native_variants=True,
+        args = argparse.Namespace(basic=True, shared_guest=True, native_variants=True,
                                   title_update=None, game_dir=self.game, game_dir_update=None,
-                                  state_dir=self.root, probe=False, render_smoke=False, regenerate=False,
+                                  state_dir=self.root, regenerate=False,
                                   cmake="cmake", sdk_prefix=self.root, jobs=4, variants=["base-plain", "update-plain"])
         commands = []
         basic.build_native(args, lambda *cmd: commands.append(cmd))
@@ -147,7 +147,7 @@ class NativeVariantTests(unittest.TestCase):
         for system, host, prefix in [("win32", "win", "win"), ("darwin", "macos", "macos-arm64")]:
             with (patch.multiple(build_client, HOST=host, WINDOWS=host=="win", MACOS=host=="macos"),
                   patch.object(sys, "platform", system), patch.object(basic, "NATIVE_PLATFORM", prefix),
-                  patch.object(build_client.build_windows, "add_tool_paths"),
+                  patch.object(build_client.windows_tools, "add_tool_paths"),
                   patch.object(build_client, "base_ready", return_value=True),
                   patch.object(build_client, "update_ready", return_value=True),
                   patch.object(build_client, "missing_tools", return_value=[]),
@@ -195,7 +195,7 @@ class NativeVariantTests(unittest.TestCase):
     def test_shared_pc_build_reuses_one_target_for_both_titles(self):
         args = argparse.Namespace(game_dir=self.game, game_dir_update=None, sdk_prefix=self.root,
                                   cmake="cmake", jobs=4, regenerate=False, shared_guest=True,
-                                  native_variants=True, legacy_sdk=False)
+                                  native_variants=True)
         for variants, expected in [
             (["base", "update"], ["diablo3_pc"]),
             (["base", "update", "base-plain", "update-plain"], ["diablo3", "diablo3_pc"]),
@@ -210,9 +210,8 @@ class NativeVariantTests(unittest.TestCase):
             self.assertEqual(compile_[compile_.index("--target") + 1:], expected)
 
     def test_normal_and_extras_dispatch(self):
-        args = argparse.Namespace(basic=False, plain=False, legacy_sdk=False, shared_guest=True,
-                                  native_variants=True, game_dir=self.game, state_dir=self.root,
-                                  probe=False, render_smoke=False)
+        args = argparse.Namespace(basic=False, plain=False, shared_guest=True,
+                                  native_variants=True, game_dir=self.game, state_dir=self.root)
         for args.title_update, title in [(None, "base"), ("usa", "update")]:
             args.extra_features = False
             normal = run_linux.launch_command(args, [])
@@ -261,9 +260,9 @@ class NativeVariantTests(unittest.TestCase):
                         self.assertNotIn("--shadow", generate.args)
                 for update in (False, True):
                     args = argparse.Namespace(native_variants=native, shared_guest=shared,
-                                              shadow=True, basic=False, plain=False, legacy_sdk=False,
-                                              game_dir=self.game, state_dir=self.root, probe=False,
-                                              title_update="usa" if update else None, render_smoke=False)
+                                              shadow=True, basic=False, plain=False,
+                                              game_dir=self.game, state_dir=self.root,
+                                              title_update="usa" if update else None)
                     host = (basic.native_build_dir(shared) if native else
                             basic.SHARED_BUILD / ("update" if update else "base")) / "shadow"
                     stage.assert_any_call(host)

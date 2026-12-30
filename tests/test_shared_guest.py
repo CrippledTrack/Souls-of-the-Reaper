@@ -81,7 +81,7 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
 
     def test_launch_selects_shared_build(self):
         args = argparse.Namespace(basic=True, shared_guest=True, game_dir=self.root, state_dir=self.out,
-                                  title_update=None, probe=False, render_smoke=False)
+                                  title_update=None)
         (self.root / "update/Default.xex").touch()
         for title, variant in [(None, "base"), ("usa", "update")]:
             args.title_update = title
@@ -89,8 +89,8 @@ DEFINE_REX_FUNC(sub_{addr[:-1]}4) {{
             self.assertEqual(Path(cmd[0]), rexglue_basic.SHARED_BUILD / variant / "diablo3")
 
     def test_normal_and_extras_share_pc_host_and_keep_basic_separate(self):
-        args = argparse.Namespace(basic=False, shared_guest=True, legacy_sdk=False, plain=False,
-                                  game_dir=self.root, state_dir=self.out, probe=False, render_smoke=False)
+        args = argparse.Namespace(basic=False, shared_guest=True, plain=False,
+                                  game_dir=self.root, state_dir=self.out)
         (self.root / "update/Default.xex").touch()
         self.out.mkdir()
         (self.out / "pc-settings.ini").write_text("render_scale=2\n")

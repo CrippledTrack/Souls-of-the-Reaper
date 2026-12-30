@@ -341,7 +341,7 @@ find them all converted. `--shadow_shader_dir=<dir>` still selects a hand-made f
 - **Known gaps:** the other `Draw*` variants still go to ReXGlue (none seen so far; a warning
   names any that appear). Anything that reads render results back on the CPU or through
   queries gets nothing. The window surface is only implemented for Windows so far.
-- **SDK switches (`patches/common/rexglue-host-rendering.patch`, every platform and backend):**
+- **Historical SDK switches before the 0.16 null GPU backend:**
   `host_presentation` (core, set at startup) keeps the plugin's presenter off the window, as
   above. `gpu_host_rendering` is a cvar (default true, changeable while running) in ReXGlue's shared
   command processor. When false, `ExecutePacketType3Draw` still consumes each draw packet and

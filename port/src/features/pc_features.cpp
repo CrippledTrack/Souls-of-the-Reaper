@@ -1,6 +1,5 @@
 // Optional PC hooks shared by the base disc and verified USA update.
 // See port/extra-features.md for the executable and address audit.
-#ifdef SOULS_REXGLUE_016
 #include "diablo3_funcs.h"
 #include "diablo3_addresses.h"
 #include <rex/kernel/memory_view.h>
@@ -15,32 +14,12 @@
 #include "pc_features_version.h"
 #define D3_LAYOUT(name) ver::name
 #endif
-#else
-#ifdef SOULS_TITLE_UPDATE
-#include "generated/update/diablo3_pch.h"
-#else
-#include "generated/base/diablo3_pch.h"
-#endif
-#include "pc_features_version.h"
-#define D3_HOOK(name) extern "C" void D3_FN_##name(PPCContext &ctx, uint8_t *base)
-#define D3_ORIGINAL(name) D3_IMP_##name
-#define D3_ADDRESS(name) ver::name
-#define D3_LAYOUT(name) ver::name
-#endif
 #include "pc_features.h"
 #include "pc_features_logic.h"
-#ifdef SOULS_REXGLUE_016
 #include "pc_startup.h"
 #include <rex/gpu/graphics_system.h>
 #include <rex/hid/input_system.h>
 #include <rex/path_settings.h>
-#else
-#include "render_scale.h"
-
-#include <rex/cvar.h>
-#include <rex/input/input_system.h>
-#include <rex/runtime.h>
-#endif
 
 #include <algorithm>
 #include <array>
@@ -51,7 +30,6 @@
 #include <string>
 #include <string_view>
 
-#ifdef SOULS_REXGLUE_016
 REX_GUEST_GLOBAL(rex::be_u32, OptionsOwner, D3_options_owner);
 REX_IMPORT(D3_option_descriptor_init, InitDescriptor, void(u32));
 REX_IMPORT(D3_option_descriptor_selector, MakeSelector, void(u32, u32, u32, u32, u32));
@@ -69,9 +47,6 @@ REX_IMPORT(__imp__D3_selector_changed, OriginalChanged, void(u32));
 REX_IMPORT(__imp__D3_localized_text, OriginalText, u32(u32, u32));
 REX_IMPORT(__imp__D3_resource_lookup_name, LookupName, u32(u32, u32));
 REX_IMPORT(__imp__D3_resource_lookup_pair, LookupPair, u32(u32));
-#else
-#include "legacy_pc_calls.h"
-#endif
 
 namespace {
 constexpr uint32_t kRenderOption = 100;
@@ -169,18 +144,10 @@ struct Settings {
   std::filesystem::path path;
 
   Settings() {
-#ifdef SOULS_REXGLUE_016
     auto &gpu = REX_GRAPHICS()->GetSettings();
     active_x = gpu.resolution_scale_x.Get();
     active_y = gpu.resolution_scale_y.Get();
     path = REX_PATHS().user_root.Get() / d3::features::kSettingsFile;
-#else
-    const auto active = d3::ConfiguredRenderScale();
-    active_x = active.x;
-    active_y = active.y;
-    // Use the resolved directory when the executable is launched directly too.
-    path = rex::Runtime::instance()->user_data_root() / d3::features::kSettingsFile;
-#endif
     selected = d3::features::ReadRenderScale(path, std::clamp(active_x, 1, 3));
   }
 
@@ -223,27 +190,12 @@ Settings &settings() {
 // construction/assignment.
 void ConstructText(PPCContext &ctx, uint8_t *base, uint32_t destination,
                    std::string_view text, bool assign) {
-#ifdef SOULS_REXGLUE_016
   rex::ppc::StackFrame stack(ctx, base);
   const auto source = stack.PushString(text).GetGuestAddress();
-#else
-  const auto previous = ctx.r1.u64;
-  const auto frame =
-      ctx.r1.u32 - ((static_cast<uint32_t>(text.size()) + 96) & ~15u);
-  REX_STORE_U32(frame, ctx.r1.u32);
-  for (uint32_t i = 0; i <= text.size(); ++i) {
-    REX_STORE_U8(frame + 80 + i, i == text.size() ? 0 : text[i]);
-  }
-  ctx.r1.u64 = frame;
-  const auto source = frame + 80;
-#endif
   if (assign)
     AssignString(ctx, base, destination, source);
   else
     MakeString(ctx, base, destination, source);
-#ifndef SOULS_REXGLUE_016
-  ctx.r1.u64 = previous;
-#endif
 }
 
 std::string ReadText(uint8_t *base, uint32_t address, unsigned limit) {
@@ -288,7 +240,7 @@ bool VersionFormatValid(uint8_t *base) {
 }
 
 // " + Extras", then the source this build was compiled from: its release tag when
-// the commit has one, and the short commit id (port/CMakeLists.txt reads both from
+// the commit has one, and the short commit id (port/basic/pc.cmake reads both from
 // git when configuring; either is empty when unknown).
 std::string ExtrasLabel() {
 #ifndef SOULS_BUILD_TAG
@@ -307,11 +259,7 @@ std::string ExtrasLabel() {
 }
 
 uint32_t ReadOptionsOwner([[maybe_unused]] uint8_t *base) {
-#ifdef SOULS_REXGLUE_016
   return *OptionsOwner.GetHost();
-#else
-  return REX_LOAD_U32(D3_ADDRESS(options_owner));
-#endif
 }
 
 uint32_t CurrentDescriptor(uint8_t *base) {
@@ -356,23 +304,13 @@ D3_HOOK(version_format_call) {
 // The Shadow renderer draws at its own resolution (--shadow_render_height), so the
 // render-scale option would do nothing there: it is left out of the menu.
 bool ShadowRendererActive() {
-#ifdef SOULS_REXGLUE_016
   return false;
-#else
-  return rex::cvar::GetFlagByName("shadow_renderer_only") == "true";
-#endif
 }
 
 // Both modes always run the game's menu builder before adding rows.
-#ifdef SOULS_REXGLUE_016
 REX_DETOUR(D3_video_options_build, void, (PPCContext &ctx, u32 owner)) {
   original(ctx, owner);
   auto *base = rex::ppc::GetBoundThread().base;
-#else
-D3_HOOK(video_options_build) {
-  const auto owner = ctx.r3.u32;
-  D3_ORIGINAL(video_options_build)(ctx, base);
-#endif
   if (!Active(base))
     return;
   const auto saved = ctx;
@@ -413,7 +351,6 @@ static uint32_t SelectedIndex(uint32_t option) {
                                   : d3::features::SelectedWindowMode()) - 1;
 }
 
-#ifdef SOULS_REXGLUE_016
 static u32 CountRows(u32 model) {
   const auto option = SelectorOption(rex::ppc::GetBoundThread().base, model);
   return option ? (option == kRenderOption ? 3 : 2) : OriginalCount(model);
@@ -427,67 +364,26 @@ static void InitSelector(u32 model, u32 control) {
   SetSelectorIndex(control, SelectedIndex(option), 0); // No change callback.
 }
 REX_HOOK(D3_selector_init, InitSelector);
-#else
-D3_HOOK(selector_count) {
-  const auto option = SelectorOption(base, ctx.r3.u32);
-  if (!option)
-    return D3_ORIGINAL(selector_count)(ctx, base);
-  ctx.r3.u64 = option == kRenderOption ? 3 : 2;
-}
-
-D3_HOOK(selector_init) {
-  const auto option = SelectorOption(base, ctx.r3.u32);
-  if (!option)
-    return D3_ORIGINAL(selector_init)(ctx, base);
-  SetSelectorIndex(ctx, base, ctx.r4.u32, SelectedIndex(option), 0);
-}
-#endif
 
 // Preserve the game's row setup and highlighting before replacing its text.
 // The unused second argument still occupies the guest's r4 slot.
-#ifdef SOULS_REXGLUE_016
 REX_DETOUR(D3_selector_row_label, void,
            (PPCContext &ctx, u32 model, u32 arg, u32 row, u32 index)) {
   auto *base = rex::ppc::GetBoundThread().base;
   const auto option = SelectorOption(base, model);
   original(ctx, model, arg, row, index);
-#else
-D3_HOOK(selector_row_label) {
-  const auto option = SelectorOption(base, ctx.r3.u32);
-  const auto row = ctx.r5.u32;
-  const auto index = ctx.r6.u32;
-  D3_ORIGINAL(selector_row_label)(ctx, base);
-#endif
   const bool render = option == kRenderOption;
   if (!option || index >= (render ? 3u : 2u) || !SelectorPathValid(base))
     return;
-#ifdef SOULS_REXGLUE_016
   rex::ppc::StackFrame stack(ctx, base);
   const auto node = stack.Push<std::array<u8, 32>>().GetGuestAddress();
-#else
-  const auto saved = ctx;
-  const auto frame = ctx.r1.u32 - 256;
-  REX_STORE_U32(frame, ctx.r1.u32);
-  ctx.r1.u64 = frame;
-  const auto node = frame + 80;
-#endif
   FindChild(ctx, base, node, row, D3_ADDRESS(selector_text));
   const auto label = ResolveLabel(ctx, base, node);
   const auto setter = REX_LOAD_U32(REX_LOAD_U32(label) + D3_LAYOUT(label_setter_vtable_slot));
   const std::string text = render ? std::to_string(index + 1) + "x"
       : std::string(d3::features::WindowModeLabel(index + 1));
-#ifdef SOULS_REXGLUE_016
   const auto string = stack.PushString(text).GetGuestAddress();
   rex::ppc::Call<void>(ctx, base, *rex::ppc::ResolveFunction(setter), label, string, 0u);
-#else
-  for (uint32_t i = 0; i <= text.size(); ++i)
-    REX_STORE_U8(frame + 112 + i, i == text.size() ? 0 : text[i]);
-  ctx.r3.u64 = label;
-  ctx.r4.u64 = frame + 112;
-  ctx.r5.u64 = 0;
-  REX_CALL_INDIRECT_FUNC(setter);
-  ctx = saved;
-#endif
 }
 
 static bool ChangeCustomSelector(PPCContext &ctx, uint8_t *base, uint32_t selector) {
@@ -511,19 +407,12 @@ static bool ChangeCustomSelector(PPCContext &ctx, uint8_t *base, uint32_t select
   return true;
 }
 
-#ifdef SOULS_REXGLUE_016
 static void SelectorChanged(u32 selector) {
   const auto thread = rex::ppc::GetBoundThread();
   if (!ChangeCustomSelector(*thread.ctx, thread.base, selector))
     OriginalChanged(selector);
 }
 REX_HOOK(D3_selector_changed, SelectorChanged);
-#else
-D3_HOOK(selector_changed) {
-  if (!ChangeCustomSelector(ctx, base, ctx.r3.u32))
-    D3_ORIGINAL(selector_changed)(ctx, base);
-}
-#endif
 
 // The caller owns the guest string. The lookup returns its destination
 // address, including when we supply the text without calling the game.
@@ -556,17 +445,11 @@ static uint32_t Localize(PPCContext &ctx, uint8_t *base, uint32_t destination, u
   return result;
 }
 
-#ifdef SOULS_REXGLUE_016
 static u32 LocalizedText(u32 destination, u32 key) {
   const auto thread = rex::ppc::GetBoundThread();
   return Localize(*thread.ctx, thread.base, destination, key);
 }
 REX_HOOK(D3_localized_text, LocalizedText);
-#else
-D3_HOOK(localized_text) {
-  ctx.r3.u64 = Localize(ctx, base, ctx.r3.u32, ctx.r4.u32);
-}
-#endif
 
 // Button glyphs. UI textures are referenced by handle {type, id}; the
 // PlayStation versions in the CPKs are separate resources, so each Xbox slot is
@@ -605,9 +488,7 @@ GlyphTexture glyph_textures[] = {
 };
 std::atomic<bool> glyph_learned{false};
 std::atomic<bool> glyph_shared{false};
-#ifdef SOULS_REXGLUE_016
 std::atomic<bool> glyph_update_requested{false};
-#endif
 // Set once the slots are known, then read by UpdateButtonGlyphs.
 std::atomic<uint8_t *> glyph_base{nullptr};
 std::mutex glyph_mutex;
@@ -619,11 +500,7 @@ enum class GlyphStyle { kXbox, kPlayStation, kAuto };
 // The pc_button_glyphs cvar: xbox (default), playstation or auto.
 GlyphStyle ConfiguredGlyphStyle() {
   static const GlyphStyle style = [] {
-#ifdef SOULS_REXGLUE_016
     std::string value = d3::features::Options().button_glyphs.Get();
-#else
-    std::string value = rex::cvar::GetFlagByName("pc_button_glyphs");
-#endif
     for (auto &c : value)
       c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (value == "playstation" || value == "ps3")
@@ -642,7 +519,6 @@ GlyphStyle ConfiguredGlyphStyle() {
 // Whether player 1's last-used pad is a PlayStation pad; nothing until a pad
 // (or the keyboard, which counts as Xbox) has been seen.
 std::optional<bool> PlayerOneUsesPlayStationPad() {
-#ifdef SOULS_REXGLUE_016
   auto *input = REX_INPUT();
   if (!input)
     return std::nullopt;
@@ -651,22 +527,6 @@ std::optional<bool> PlayerOneUsesPlayStationPad() {
     return std::nullopt;
   using rex::hid::PadType;
   return pad->type == PadType::kPS3 || pad->type == PadType::kPS4 || pad->type == PadType::kPS5;
-#else
-  auto *runtime = rex::Runtime::instance();
-  auto *input = runtime ? static_cast<rex::input::InputSystem *>(
-                              runtime->input_system())
-                        : nullptr;
-  if (!input)
-    return std::nullopt;
-  switch (input->ActivePadFamily(0)) {
-  case rex::input::InputSystem::PadFamily::kPlayStation:
-    return true;
-  case rex::input::InputSystem::PadFamily::kXbox:
-    return false;
-  default:
-    return std::nullopt;
-  }
-#endif
 }
 
 // Points the learned Xbox slots at one set of glyph data. Caller holds
@@ -699,23 +559,8 @@ void ShowGlyphs(uint8_t *base, bool playstation) {
 // Calls the guest name lookup with a name written to the guest stack.
 uint32_t LookupIdByName(PPCContext &ctx, uint8_t *base, uint32_t type,
                         std::string_view name) {
-#ifdef SOULS_REXGLUE_016
   rex::ppc::StackFrame stack(ctx, base);
   return LookupName(ctx, base, type, stack.PushString(name).GetGuestAddress());
-#else
-  const auto saved = ctx;
-  const auto frame = ctx.r1.u32 - 256;
-  REX_STORE_U32(frame, ctx.r1.u32);
-  for (uint32_t i = 0; i <= name.size(); ++i)
-    REX_STORE_U8(frame + 80 + i, i == name.size() ? 0 : name[i]);
-  ctx.r1.u64 = frame;
-  ctx.r3.u64 = type;
-  ctx.r4.u64 = frame + 80;
-  D3_ORIGINAL(resource_lookup_name)(ctx, base);
-  const auto id = ctx.r3.u32;
-  ctx = saved;
-  return id;
-#endif
 }
 
 void LearnGlyphIds(PPCContext &ctx, uint8_t *base, uint32_t type,
@@ -747,16 +592,8 @@ void LearnGlyphIds(PPCContext &ctx, uint8_t *base, uint32_t type,
 }
 
 void BindGlyphSlots(PPCContext &ctx, uint8_t *base) {
-#ifdef SOULS_REXGLUE_016
   rex::ppc::StackFrame stack(ctx, base);
   const auto pair = stack.Push<std::array<rex::be_u32, 2>>().GetGuestAddress();
-#else
-  const auto saved = ctx;
-  const auto frame = ctx.r1.u32 - 256;
-  REX_STORE_U32(frame, ctx.r1.u32);
-  ctx.r1.u64 = frame;
-  const auto pair = frame + 80;
-#endif
   const std::lock_guard lock(glyph_mutex);
   for (auto &texture : glyph_textures) {
     if (!texture.xbox_id)
@@ -766,13 +603,7 @@ void BindGlyphSlots(PPCContext &ctx, uint8_t *base) {
     for (int i = 0; i < 2; ++i) {
       REX_STORE_U32(pair, kGlyphTextureType);
       REX_STORE_U32(pair + 4, ids[i]);
-#ifdef SOULS_REXGLUE_016
       slot[i] = LookupPair(ctx, base, pair);
-#else
-      ctx.r3.u64 = pair;
-      D3_ORIGINAL(resource_lookup_pair)(ctx, base);
-      slot[i] = ctx.r3.u32;
-#endif
     }
     if (slot[0] && slot[1]) {
       texture.slot = slot[0];
@@ -783,21 +614,13 @@ void BindGlyphSlots(PPCContext &ctx, uint8_t *base) {
                   texture.xbox_name);
     }
   }
-#ifdef SOULS_REXGLUE_016
   // Defer automatic pad detection until the title is rendering.
   const bool playstation = ConfiguredGlyphStyle() == GlyphStyle::kPlayStation;
-#else
-  ctx = saved;
-  const bool playstation =
-      ConfiguredGlyphStyle() == GlyphStyle::kPlayStation ||
-      PlayerOneUsesPlayStationPad().value_or(false);
-#endif
   ShowGlyphs(base, playstation);
   glyph_base.store(base, std::memory_order_release);
 }
 } // namespace
 
-#ifdef SOULS_REXGLUE_016
 // Preserve the full original result, including sign-extended error values.
 // Auxiliary lookups use __imp__ imports so they never re-enter the detour.
 REX_DETOUR(D3_resource_lookup_name, u64, (PPCContext &ctx, u32 type, u32 name)) {
@@ -819,23 +642,8 @@ REX_DETOUR(D3_resource_lookup_pair, u32, (PPCContext &ctx, u32 pair)) {
     d3::features::UpdateButtonGlyphs();
   return slot;
 }
-#else
-D3_HOOK(resource_lookup_name) {
-  const auto type = ctx.r3.u32;
-  const auto name_address = ctx.r4.u32;
-  D3_ORIGINAL(resource_lookup_name)(ctx, base);
-  LearnGlyphIds(ctx, base, type, name_address, ctx.r3.u32);
-}
-
-D3_HOOK(resource_lookup_pair) {
-  if (glyph_learned.load(std::memory_order_acquire) && !glyph_shared.exchange(true))
-    BindGlyphSlots(ctx, base);
-  D3_ORIGINAL(resource_lookup_pair)(ctx, base);
-}
-#endif
 
 namespace d3::features {
-#ifdef SOULS_REXGLUE_016
 void RequestGlyphUpdate() {
   if (glyph_base.load(std::memory_order_acquire) && ConfiguredGlyphStyle() == GlyphStyle::kAuto)
     glyph_update_requested = true;
@@ -853,7 +661,6 @@ void ResetTitleFeatures() {
   for (auto &texture : glyph_textures)
     texture = {texture.xbox_name, texture.playstation_name};
 }
-#endif
 
 void UpdateButtonGlyphs() {
   if (ConfiguredGlyphStyle() != GlyphStyle::kAuto)

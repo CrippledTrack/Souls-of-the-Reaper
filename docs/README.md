@@ -7,7 +7,7 @@
 
 Related notes that live next to the code:
 
-- [Linux integration notes](../port/base/README.md): diagnostics, saves, GPU selection, input
+- [Linux integration notes](../port/base/README.md): Base disc hints and manifests
 - [Title Update setup](../port/title_updates/update/README.md)
 - [Optional PC features](../port/extra-features.md)
 - [Tauri launcher reference](../launcher/tauri/README.md): options, launch settings, tests

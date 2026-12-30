@@ -1,6 +1,7 @@
 """RexGlue 0.16.0 builds with project patches isolated from the upstream checkout."""
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -92,7 +93,7 @@ def build_sdk(args, cmake, run):
         workspace = workspace.with_name(f"{workspace.name}-{suffix}")
     source = stage_sdk(args.sdk_source, workspace, pinned["patches"])
     if sys.platform == "win32":
-        from build_windows import restore_symlinks
+        from windows_tools import restore_symlinks
         restore_symlinks(source, args.sdk_source)
     build = workspace / "build"
     cpu = cpu_flag(pinned["architecture"])
@@ -189,7 +190,8 @@ def configure_pair(args, run, source, build, *flags):
     compiler = "/usr/bin/clang++" if sys.platform == "darwin" else "clang++"
     toolchain = [f"-DCMAKE_CXX_COMPILER={compiler}", f"-DCMAKE_CXX_FLAGS={cpu_flag()}"]
     if sys.platform == "linux":
-        toolchain.append("-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld")
+        linker = "-fuse-ld=lld" if shutil.which("ld.lld") else ""
+        toolchain.append(f"-DCMAKE_EXE_LINKER_FLAGS={linker}")
     run(args.cmake, "-S", source, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo", *toolchain,
         "-DREXGLUE_RECOMP_OPTIMIZATION=O1", "-DREXGLUE_RECOMP_DEBUG_INFO=none",
@@ -198,7 +200,7 @@ def configure_pair(args, run, source, build, *flags):
 
 
 def build_single(args, run, game, update, plain):
-    """Build one SDK 0.16 title directly, without the legacy platform wrappers."""
+    """Build one SDK 0.16 title directly, using the same CMake project on every platform."""
     title = "update" if update else "base"
     xex = update_layout(game)[2] if update else game / "Default.xex"
     expected = USA_UPDATE_SHA256 if update else DISC_SHA256
@@ -210,6 +212,9 @@ def build_single(args, run, game, update, plain):
                    f"-DSOULS_TITLE_UPDATE={'ON' if update else 'OFF'}",
                    f"-DSOULS_ENABLE_EXTRA_FEATURES={'OFF' if plain else 'ON'}",
                    f"-DSOULS_SHADOW_016={'ON' if args.shadow else 'OFF'}", f"-DSOULS_BASE_XEX={xex}")
+    if getattr(args, "codegen_only", False):
+        run(args.cmake, "--build", build, "--parallel", args.jobs, "--target", f"{title}_codegen")
+        return
     target = "diablo3_shadow" if args.shadow else "diablo3" if plain else "diablo3_pc"
     run(args.cmake, "--build", build, "--parallel", args.jobs, "--target", target)
     host = build / "shadow" if args.shadow else host_dir(update, plain)

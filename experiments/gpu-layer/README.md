@@ -7,59 +7,13 @@ captures each frame's draws, and replays them through shaders converted by a for
 first milestone, when it only ran in the shadow of ReXGlue's renderer, drawing the same
 frames side by side.
 
-It is in beta, and part of every build since it moved out of a separate experimental
-profile. It has been tested mostly on Windows (on Linux, under Wayland, only the
-title screen has been run so far, in both modes; on macOS, through MoltenVK on Apple
-silicon, only `--shadow_renderer_only=true` has been run, from the intro into early Act I
-gameplay, built with `scripts/build_macos.py`), with the verified USA title update
-(title screen through the main menu, the inventory and early Act I gameplay) and the base
-disc (title screen into early Act I gameplay). The hooks use each executable's own addresses
-(`port/src/experiments/guest_addresses.h`); other executables are not supported.
-
 ## Using it
 
-The Shadow renderer is compiled into every build (`SOULS_SHADOW_RENDERER` in
-`port/CMakeLists.txt`). In the launcher it is the **Shadow (beta)** choice under Render Path
-(Linux) or Renderer (Windows), offered when the build's shader converter is staged beside it.
-On macOS it is the only renderer: the launcher always passes it and shows no choice.
-
-Both modes are off unless asked for on the command line, so a normal launch is unaffected:
-
-| Option | What it does |
-|---|---|
-| `--shadow_renderer=true` | Opens a second window drawn by the Shadow renderer, beside ReXGlue's normal one. Useful for comparing the two. |
-| `--shadow_renderer_only=true` | Draws the game window with the Shadow renderer alone. ReXGlue keeps running the game's GPU command stream on a null backend (no D3D12 or other host graphics API) and its overlays (settings, console, debug, toasts) are drawn by the Shadow renderer. The window title ends in "Vulkan Experimental". |
-| `--shadow_render_height=<n>` | Test option: draws the game at another vertical resolution, e.g. `1080` or `1440` (0, the default, is the game's own 720). Any value works: everything is scaled by n / 720. Read at startup. |
-| `--shadow_dynamic_resolution=true` | Lowers the vertical resolution of the 3D picture while the GPU cannot keep up with the game's frame rate and raises it again when it can; `--shadow_render_height` is then the most it draws at. The last stretch of each frame, where the game composites its 3D picture and draws the interface, stays at the full resolution, so text and menus do not change. `--shadow_dynamic_min_height=<n>` sets the floor (default: the game's own height; never below 720 lines). Needs GPU timestamp queries. Read at startup. |
-| `--shadow_guest_width=<n>` | Vulkan-only test option: sets the width of the game's own display (default 1280), e.g. `1680` for 21:9 at 720 lines; wider than 16:9 shows more at the sides and the HUD moves to the window edges. At most 2048. Read at startup. |
-| `--shadow_guest_height=<n>` | Vulkan-only test option: sets the height of the game's own display (default 720), e.g. `800` for 16:10 at 1280 wide. Like the PC version, a taller shape trims the sides rather than showing more above and below. `--shadow_render_height` scales from this height. At most 1536. Read at startup. |
-| **F9** / `--shadow_compare_every=<s>` | Side-by-side capture (with `--shadow_renderer=true`): saves ReXGlue's frame, the Shadow renderer's, and a combined ReXGlue \| Vulkan \| difference image (difference brightened 4x) to `<user data>/shadow_compare` (`--shadow_compare_dir`), and logs how much they differ. The two renderers run independently, so pause the game for exact comparisons, and give both the same resolution. |
-| `--shadow_shader_dir=<dir>` | Uses a hand-made folder of `<vs\|ps>_<hash>.spv` instead of the automatic conversion. |
-| `--shadow_shader_workers=<n>` | Number of XenosRecomp processes converting in parallel (default: half the CPU threads, at most 6). |
-
-For example, from the title update build folder:
-
-```
-diablo3.exe --game_data_root "<game>" --update_data_root "<game>\update" --user_data_root "<saves>" --shadow_renderer_only=true
-```
-
-or from the base disc build folder (no update data root):
-
-```
-diablo3.exe --game_data_root "<game>" --user_data_root "<saves>" --shadow_renderer_only=true
-```
-
-**Shaders convert automatically.** The game's shaders can't be shipped, so every shader the
-game creates is saved to `<user data>/shader_cache/xenos` and converted in the background by
-the XenosRecomp build staged next to the executable (`xenosrecomp/`), into
-`<user data>/shader_cache/spirv`. On a first run in Vulkan-only mode the window shows a
-progress box until the conversion finishes (a few seconds). The cache is rebuilt
-automatically when the converter changes.
-
-**Requirements:** a Vulkan 1.3 GPU with buffer device address, descriptor indexing,
-`shaderInt64` and dynamic rendering; an SDK built with
-`patches/common/rexglue-host-rendering.patch` (the build scripts rebuild the SDK when the
-patch set changes); and the XenosRecomp fork, which the build makes for you (below).
+Shadow is an optional host on RexGlue 0.16.0. Build with
+`python3 scripts/build_client.py --shadow` and select **Shadow** in the
+launcher. For combined Base and Update, add `--native-variants --shared-guest`.
+See [the build and launch guide](../../docs/building-the-game.md#experimental-shadow-renderer-on-linux)
+for Vulkan requirements, comparison mode, and platform testing.
 
 ## Building the shader converter
 
@@ -67,7 +21,6 @@ Shadow uses the [XenosRecomp submodule](../../third_party/XenosRecomp).
 A regular clone and the default RexGlue 0.16 Normal and Basic builds skip
 the converter. The first `python3 scripts/build_client.py --shadow` initializes
 the pinned revision and its nested dependencies, including prebuilt DXC.
-Legacy builds with the renderer compiled in also request it.
 
 [The shared patch helper](../../scripts/isolated_patches.py) copies the tracked
 files to `port/out/xenosrecomp-patched/source` and applies

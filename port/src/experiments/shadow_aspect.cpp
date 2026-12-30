@@ -8,12 +8,7 @@
 // them, like the PC version.
 #include "experiments/guest_addresses.h"
 
-#ifdef SOULS_SHADOW_016
 #include "stock/settings.h"
-#else
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#endif
 
 #include <algorithm>
 #include <bit>
