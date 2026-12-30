@@ -9,7 +9,7 @@ if (import.meta.env.DEV && !window.__TAURI__) {
       { id: 'update-extras', label: 'Update + Extras', update: true, extras: true, glyphs: true, executable: 'diablo3', shadowExecutable: 'shadow/diablo3' },
     ],
   };
-  window.SAVED_STATE = { username: '' };
+  window.LAUNCHER_CAPS.localProfiles = true;
   window.__TAURI__ = {
     event: { listen: async () => () => {} },
     core: {

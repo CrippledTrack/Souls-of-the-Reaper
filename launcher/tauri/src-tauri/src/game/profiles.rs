@@ -1,5 +1,4 @@
-//! Local profiles in a save folder, the same files the game reads
-//! (patches/profiles/src/system/xam/profile_store.cpp). A profile is an XUID
+//! Player 1 identity and profile metadata for each save folder. A profile is an XUID
 //! with a name: the XUID never changes and names the profile's save folder
 //! (`<root>/<XUID>/`), the name is only a label in `<root>/profiles/<XUID>.name`,
 //! so renaming a profile never moves or hides its saves.
@@ -134,18 +133,20 @@ fn truncate(text: &str, bytes: usize) -> String {
     text[..end].to_string()
 }
 
-/// Names the save folders made before profiles, as the game does: the default
+/// Names the save folders made before profiles. The default
 /// one keeps the player name (`default_name`, else "User"), the old co-op guest
 /// folders become Guest2-4, anything else "Player XXXX".
 fn migrate(root: &Path, default_name: &str) {
     for xuid in save_folders(root) {
-        if read_name(root, xuid).is_some() {
+        if name_file(root, xuid).exists() {
             continue;
         }
         let name = if xuid == DEFAULT_XUID {
             Some(clean_name(default_name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "User".into())
         } else if xuid > DEFAULT_XUID && xuid <= DEFAULT_XUID + 3 {
             format!("Guest{}", xuid - DEFAULT_XUID + 1)
+        } else if let Some(instance) = lan_instance(xuid) {
+            format!("User{instance}")
         } else {
             format!("Player {:04X}", xuid & 0xFFFF)
         };
@@ -166,6 +167,39 @@ fn random_u32() -> u32 {
     hasher.finish() as u32
 }
 
+fn lan_instance(id: u64) -> Option<u16> {
+    let offset = id.checked_sub(DEFAULT_XUID)?;
+    if offset == 0 || offset % 4 != 0 { return None; }
+    u16::try_from(offset / 4).ok()
+}
+
+/// An explicitly numbered LAN instance keeps its identity even if launcher.json
+/// was last saved while a different local profile was selected.
+pub fn system_link_instance() -> Option<u16> {
+    let value = std::env::var("SOTR_SYSTEMLINK_INSTANCE").ok()?;
+    if !value.bytes().all(|c| c.is_ascii_digit()) { return None; }
+    value.parse().ok().filter(|&n| n != 0)
+}
+
+/// Resolve the name again at launch. A stale selection must not silently
+/// start a different player's save after a rename, deletion or folder change.
+pub fn launch_profile(root: &Path, selected: &str, username: &str) -> Result<Profile, Message> {
+    let id = match selected {
+        "" => DEFAULT_XUID,
+        text => parse_xuid(text).filter(|id| id & 0x00C0_0000_0000_0000 == 0)
+            .ok_or(msg!("err.profile.missing"))?,
+    };
+    let name = match read_name(root, id) {
+        Some(name) => name,
+        None if selected.is_empty() => {
+            let name = clean_name(username);
+            if name.is_empty() { "User".into() } else { name }
+        }
+        None => return Err(msg!("err.profile.missing")),
+    };
+    Ok(Profile { xuid: xuid_text(id), name })
+}
+
 /// Makes a profile with a new XUID. Its save folder appears once it plays.
 pub fn create_profile(root: &Path, raw_name: &str, default_name: &str) -> Result<Profile, Message> {
     let name = clean_name(raw_name);
@@ -178,7 +212,8 @@ pub fn create_profile(root: &Path, raw_name: &str, default_name: &str) -> Result
     }
     // A random low half: Diablo III sometimes passes only the low 32 bits of an
     // XUID, so they must differ between profiles.
-    let taken = |low: u32| low == 0 || (0..=3).any(|n| low == (DEFAULT_XUID + n) as u32)
+    let taken = |low: u32| low == 0 || lan_instance(XUID_HIGH | u64::from(low)).is_some()
+        || (0..=3).any(|n| low == (DEFAULT_XUID + n) as u32)
         || profiles.iter().any(|p| parse_xuid(&p.xuid).is_some_and(|x| x as u32 == low));
     let low = (0..64).map(|_| random_u32()).find(|&low| !taken(low)).ok_or(msg!("err.profile.save", detail = "no free XUID"))?;
     let xuid = XUID_HIGH | u64::from(low);
@@ -226,6 +261,32 @@ mod tests {
 
     fn save_folder(root: &Path, xuid: &str) {
         fs::create_dir_all(root.join(xuid).join("394F07D4/00000001/d3save")).unwrap();
+    }
+
+    #[test]
+    fn launch_uses_current_name_and_only_the_selected_save_root() {
+        let root = scratch("profiles-launch");
+        let made = create_profile(&root, "Hero", "").unwrap();
+        rename_profile(&root, &made.xuid, "Étoile", "").unwrap();
+        let profile = launch_profile(&root, &made.xuid, "Old").unwrap();
+        assert_eq!(profile.name, "Étoile");
+        assert_eq!(profile.xuid, made.xuid);
+        assert!(launch_profile(&root.join("other"), &made.xuid, "").is_err());
+        for bad in ["../Hero", "0000000000000000", "FFFFFFFFFFFFFFFF"] {
+            assert!(launch_profile(&root, bad, "").is_err());
+        }
+        assert_eq!(launch_profile(&root, "", "Classic").unwrap().name, "Classic");
+        delete_profile(&root, &made.xuid).unwrap();
+        assert!(launch_profile(&root, &made.xuid, "").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn numbered_lan_saves_keep_their_default_names() {
+        let root = scratch("profiles-lan");
+        save_folder(&root, "B13EBABEBABEBAC6");
+        assert_eq!(list_profiles(&root, "Me")[0].name, "User2");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

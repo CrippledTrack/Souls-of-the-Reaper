@@ -1,0 +1,63 @@
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -67,6 +67,8 @@
+   u32 keyboard_mouse_source = 0;
+   u32 idle_source = 0;
+   bool started = false;
++  bool first_player_claimed = false;
++  void ClaimFirstPlayerLocked();
+ 
+   std::vector<u64> revisions;
+   bool stale = true;
+@@ -270,7 +272,35 @@
+   return merged;
+ }
+ 
++// The first active controller owns Player 1, even if an idle controller
++// was already connected. Keep the keyboard on user zero and swap the two
++// physical ordinals once, before the guest can observe the initiating press.
++void InputSystem::State::ClaimFirstPlayerLocked() {
++  if (first_player_claimed || owner.GetSettings().shared_pads.Get() ||
++      (!focused.load() && !owner.GetSettings().background_input.Get())) return;
++
++  for (auto& device : devices) {
++    if (device.synthetic && !IsActive()) continue;
++    auto pad = sources[device.key.source]->GetDeviceState(device.key.id);
++    if (!pad || !pad->buttons) continue;
++    first_player_claimed = true;
++    if (device.synthetic || !device.ordinal) return;
++
++    auto first = std::ranges::find_if(devices, [](const auto& other) {
++      return !other.synthetic && !other.ordinal;
++    });
++    if (first == devices.end()) return;
++    active.Forget(device.key);
++    active.Forget(first->key);
++    std::swap(first->ordinal, device.ordinal);
++    users = detail::AssignUsers(devices, false);
++    REXHID_INFO("First active controller assigned to Player 1");
++    return;
++  }
++}
++
+ Result<InputSystem::PadReading> InputSystem::State::ReadUserLocked(u32 user) {
++  if (!ui_blocks.load()) ClaimFirstPlayerLocked();
+   auto raw = ReadRawLocked(user);
+   if (!raw) {
+     return std::unexpected(raw.error());
+@@ -385,6 +415,7 @@
+   state.idle_source = static_cast<u32>(state.sources.size());
+   state.sources.push_back(&state.idle);
+   state.stale = true;
++  state.first_player_claimed = false;
+   state.started = true;
+   return {};
+ }
+@@ -422,6 +453,7 @@
+   if (!state.started || (!state.focused.load() && !GetSettings().background_input.Get())) {
+     return merged;
+   }
++  state.ClaimFirstPlayerLocked();
+   // Don't consume title presses or translate typing into controller shortcuts.
+   for (const auto& device : state.devices) {
+     const auto& key = device.key;

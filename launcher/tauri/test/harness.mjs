@@ -45,9 +45,9 @@ export function tauriPage({ platform = 'linux', builds = BUILDS, settings = {}, 
   const listen = async (event, handler) => { listeners[event] = handler; return () => {}; };
   const p = page({
     __TAURI__: { core: { invoke }, event: events ? { listen } : {} },
-    LAUNCHER_CAPS: { platform, updateInstalled: !!settings.updateInstalled, backends: platform === 'windows' ? ['d3d12', 'vulkan'] : ['vulkan'], builds, canBuild, defaults: { gameDir: '/r/game', gameDirUpdate: '/r/game', userDataRoot: '/d/sotr', userDataRootUpdate: '/d/sotr-update', userDataRootDevelopment: '/d/sotr-development', userDataRootUpdateDevelopment: '/d/sotr-update-development' }, ...caps },
-    LAUNCHER_SETTINGS: { gameDir: '', gameDirUpdate: '', userDataRoot: '', userDataRootUpdate: '', vulkanDevice: -1, ...settings },
-    SAVED_STATE: { ...saved, username: settings.username ?? '' },
+    LAUNCHER_CAPS: { platform, localProfiles: true, updateInstalled: !!settings.updateInstalled, backends: platform === 'windows' ? ['d3d12', 'vulkan'] : ['vulkan'], builds, canBuild, defaults: { gameDir: '/r/game', gameDirUpdate: '/r/game', userDataRoot: '/d/sotr', userDataRootUpdate: '/d/sotr-update', userDataRootDevelopment: '/d/sotr-development', userDataRootUpdateDevelopment: '/d/sotr-update-development' }, ...caps },
+    LAUNCHER_SETTINGS: { profile: '', username: '', gameDir: '', gameDirUpdate: '', userDataRoot: '', userDataRootUpdate: '', vulkanDevice: -1, ...settings },
+    SAVED_STATE: saved,
   }, { expectError });
   const emit = (event, payload) => flushers.get(p.doc)(() => listeners[event]({ payload }));
   return { ...p, calls, emit };

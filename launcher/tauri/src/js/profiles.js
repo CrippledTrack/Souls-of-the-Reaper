@@ -1,15 +1,12 @@
 // @ts-check
 // Local profiles (Rust: game/profiles.rs). A profile is an XUID with a name;
 // the XUID names its save folder, so renaming never moves or hides saves. Each
-// build's save folder has its own profiles. Player 1 plays the one chosen on the
-// main screen; players who join pick theirs in game. The Profiles view makes,
-// renames and deletes them (deleting only here, never in game).
+// build's save folder has its own profiles. Player 1 can choose here or in game.
+// Joining players choose in game.
 
 
 /** XAM keeps at most 15 bytes of a name. */
 export const MAX_NAME_BYTES = 15;
-/** The Profile row's choice to let the game ask Player 1 (SOTR_PROFILE left empty). */
-export const IN_GAME = 'ingame';
 
 /**
  * @param {import('./types').Context} ctx
@@ -22,18 +19,30 @@ export function createProfiles(ctx, confirm) {
   /** @type {string | null | undefined} */
   let loadedFor;
   let note = '';
+  let key = '';
+  let pending = Promise.resolve();
+  let loadError = '';
+  let generation = 0;
   /** @param {string | null} buildId */
   async function load(buildId) {
+    const request = ++generation;
     loadedFor = buildId;
+    list = [];
+    loadError = '';
     let found = [];
     if (buildId) {
       try { found = (await ctx.host.invoke('list_profiles', { settings, build: buildId })) ?? []; }
-      catch (error) { note = ctx.describe(error); }
+      catch (error) {
+        if (request !== generation) return;
+        loadError = ctx.describe(error);
+        ctx.render();
+        return;
+      }
     }
-    if (loadedFor !== buildId) return;  // the build changed meanwhile
+    if (request !== generation) return;  // the build changed meanwhile
     list = found;
     // A profile this folder lacks (or none chosen yet) falls back to the first one.
-    if (state.profile !== IN_GAME && !list.some(p => p.xuid === state.profile)) state.profile = list[0]?.xuid ?? IN_GAME;
+    if (state.profile !== 'ingame' && !list.some(p => p.xuid === state.profile)) state.profile = list[0]?.xuid ?? '';
     ctx.render();
   }
 
@@ -41,7 +50,19 @@ export function createProfiles(ctx, confirm) {
    * The profiles of `buildId`'s save folder, loaded when the build changes.
    * @param {string | null} buildId
    */
-  function follow(buildId) { if (buildId !== loadedFor) load(buildId); }
+  function follow(buildId) {
+    const next = JSON.stringify([buildId, settings.userDataRoot, settings.userDataRootUpdate,
+      settings.userDataRootDevelopment, settings.userDataRootUpdateDevelopment]);
+    if (next !== key) {
+      key = next;
+      pending = load(buildId);
+    }
+  }
+
+  async function ready() {
+    await pending;
+    if (loadError) throw loadError;
+  }
 
   /**
    * Runs a profile command, then lists again (showing what went wrong, if anything).
@@ -56,9 +77,8 @@ export function createProfiles(ctx, confirm) {
       note = ctx.describe(error);
       return null;
     } finally {
-      const buildId = loadedFor ?? null;
-      loadedFor = undefined;
-      await load(buildId);
+      pending = load(loadedFor ?? null);
+      await pending;
     }
   }
 
@@ -78,5 +98,5 @@ export function createProfiles(ctx, confirm) {
     }
   }
 
-  return { follow, list: () => list, note: () => note, save, remove };
+  return { follow, ready, list: () => list, note: () => loadError || note, save, remove };
 }

@@ -1,0 +1,1038 @@
+--- a/include/rex/ui/dialog.h
++++ b/include/rex/ui/dialog.h
+@@ -36,6 +36,7 @@
+   // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers omit this field
+   std::vector<std::string> buttons = {};
+   bool text_input = false;
++  bool choice_list = false;  // Vertical, controller-navigable buttons.
+   // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers omit this field
+   std::string default_text = {};
+   /** Longest text the field accepts in characters. 0 means no limit. */
+--- a/include/rex/xam/user_profile.h
++++ b/include/rex/xam/user_profile.h
+@@ -248,6 +248,7 @@
+   };
+ 
+   REX_XAM_API UserProfile();
++  REX_XAM_API UserProfile(u64 id, std::string name);
+ 
+   /**
+    * Sets the content manager that locates the title specific settings.
+--- a/src/ui/prompt.cpp
++++ b/src/ui/prompt.cpp
+@@ -70,6 +70,55 @@
+ 
+ std::string PromptDialog::GetText() const {
+   return std::string(buffer_.data());
++}
++
++void PromptDialog::DrawChoices() {
++  u16 buttons = 0;
++  if (input_) {
++    auto pad = input_->GetDialogPad();
++    buttons = pad.buttons;
++    if (pad.thumb_ly > 16000) buttons |= hid::kPadDPadUp;
++    if (pad.thumb_ly < -16000) buttons |= hid::kPadDPadDown;
++  }
++  // Ignore the A/Start press that brought up the sign-in screen.
++  const u16 pressed = armed_ ? buttons & ~held_ : 0;
++  if (!buttons) armed_ = true;
++  held_ = buttons;
++  const int count = static_cast<int>(buttons_.size());
++  const int previous = choice_;
++  if ((pressed & hid::kPadDPadUp) || ImGui::IsKeyPressed(ImGuiKey_UpArrow))
++    choice_ = (choice_ + count - 1) % count;
++  if ((pressed & hid::kPadDPadDown) || ImGui::IsKeyPressed(ImGuiKey_DownArrow))
++    choice_ = (choice_ + 1) % count;
++  if ((pressed & (hid::kPadB | hid::kPadBack)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
++    Finish(true);
++    return;
++  }
++  if ((pressed & (hid::kPadA | hid::kPadStart)) || ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
++    ImGui::CloseCurrentPopup();
++    Choose(choice_, {});
++    return;
++  }
++  int clicked = -1;
++  const float line = ImGui::GetTextLineHeightWithSpacing();
++  if (ImGui::BeginChild("##choices", ImVec2(22 * ImGui::GetFontSize(), line * std::min(count, 8) + 6))) {
++    for (int i = 0; i < count; ++i) {
++      ImGui::PushID(i);
++      if (ImGui::Selectable("##profile", i == choice_, ImGuiSelectableFlags_NoAutoClosePopups))
++        clicked = i;
++      const auto pos = ImGui::GetItemRectMin();
++      ImGui::GetWindowDrawList()->AddText(ImVec2(pos.x + 6, pos.y + 2),
++                                          ImGui::GetColorU32(ImGuiCol_Text), buttons_[i].c_str());
++      if (i == choice_ && previous != choice_) ImGui::SetScrollHereY();
++      ImGui::PopID();
++    }
++  }
++  ImGui::EndChild();
++  ImGui::TextDisabled("Up / Down    A or Enter: select    B or Esc: cancel");
++  if (clicked >= 0) {
++    ImGui::CloseCurrentPopup();
++    Choose(clicked, {});
++  }
+ }
+ 
+ void PromptDialog::DrawButtons() {
+@@ -292,11 +341,13 @@
+   if (!config_.body.empty()) {
+     ImGui::TextWrapped("%s", config_.body.c_str());
+   }
+-  if (first_draw) {
++  if (first_draw && !config_.choice_list) {
+     ImGui::SetKeyboardFocusHere();
+   }
+   if (config_.text_input) {
+     DrawInput();
++  } else if (config_.choice_list) {
++    DrawChoices();
+   } else {
+     DrawButtons();
+   }
+--- a/src/ui/prompt.h
++++ b/src/ui/prompt.h
+@@ -75,6 +75,8 @@
+  private:
+   void Complete(PromptResult result);
+   void DrawButtons();
++  void DrawChoices();
++  int choice_ = 0;
+   void DrawInput();
+   void Finish(bool cancel);
+   void ReleaseTextFocus();
+--- a/src/xam/CMakeLists.txt
++++ b/src/xam/CMakeLists.txt
+@@ -11,6 +11,7 @@
+     content_manager.cpp
+     content_package.cpp
+     user_profile.cpp
++    profile_picker.cpp
+     xam_module.cpp
+     xam_avatar.cpp
+     xam_content.cpp
+--- a/src/xam/content_manager.cpp
++++ b/src/xam/content_manager.cpp
+@@ -499,9 +499,18 @@
+ 
+ std::filesystem::path ContentManager::ResolveGameUserContentPath() {
+   auto title_id = std::format("{:08X}", this->GetTitleID());
+-  auto user_name = rex::string::to_path(user_profile_.GetName());
+-
+-  return root_path_ / title_id / kGameUserContentDirName / user_name;
++  // Display names may change or contain path separators. Only the XUID
++  // identifies title settings. Keep existing stock User/UserN folders usable.
++  const auto root = root_path_ / title_id / kGameUserContentDirName;
++  const u64 owner = user_profile_.GetXUID();
++  const auto path = root / std::format("{:016X}", owner);
++  const u64 offset = owner - 0xB13EBABEBABEBABEULL;
++  std::error_code ec;
++  if (offset <= 65535 * 4 && offset % 4 == 0 && !std::filesystem::exists(path, ec) && !ec) {
++    auto legacy = root / (offset ? std::format("User{}", offset / 4) : "User");
++    if (std::filesystem::is_directory(legacy, ec)) return legacy;
++  }
++  return path;
+ }
+ 
+ std::unique_ptr<ContentPackage> ContentManager::DetachPackage(const std::string_view root_name) {
+--- /dev/null
++++ b/src/xam/local_profile.h
+@@ -0,0 +1,89 @@
++#pragma once
++
++#include <array>
++#include <atomic>
++#include <cstdint>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <vector>
++#include <filesystem>
++
++#include <rex/xam/user_profile.h>
++
++namespace rex::xam {
++
++// Diablo III sometimes supplies only the low half of the signed-in XUID.
++constexpr bool MatchesSaveOwner(u64 requested, u64 owner) {
++  return owner && (requested == 0 || requested == UINT64_MAX || requested == owner ||
++                   requested == static_cast<u32>(owner));
++}
++
++struct LocalProfile {
++  u64 id;
++  std::string name;
++};
++
++// Profiles are published once, after their settings are bound. Their lifetime
++// is the title's, so an outstanding content operation never changes owners.
++class LocalPlayers {
++ public:
++  UserProfile* Get(u32 slot) const {
++    return slot < users_.size() ? users_[slot].load() : nullptr;
++  }
++
++  u32 Mask() const {
++    u32 mask = 0;
++    for (u32 i = 0; i < users_.size(); ++i) if (Get(i)) mask |= 1u << i;
++    return mask;
++  }
++
++  UserProfile* Find(u64 id) const {
++    if (!id || id == UINT64_MAX) return nullptr;
++    for (u32 i = 0; i < users_.size(); ++i) {
++      auto* user = Get(i);
++      if (user && MatchesSaveOwner(id, user->GetXUID())) return user;
++    }
++    return nullptr;
++  }
++
++  // System callers use 0xFE/FF. A signed-out local slot must never borrow P1.
++  u64 Owner(u32 slot, u64 requested = 0) const {
++    const bool system = (slot & 0xFF) >= 0xFE;
++    auto* user = system && requested && requested != UINT64_MAX
++                     ? Find(requested) : Get(system ? 0 : slot);
++    return user && MatchesSaveOwner(requested, user->GetXUID()) ? user->GetXUID() : 0;
++  }
++
++  bool SignIn(u32 slot, UserProfile& user) {
++    std::lock_guard lock(sign_in_);
++    const u64 id = user.GetXUID();
++    if (slot >= users_.size() || Get(slot) || !static_cast<u32>(id) ||
++        (id & 0x00C0000000000000ULL) || Find(static_cast<u32>(id))) return false;
++    users_[slot].store(&user);
++    return true;
++  }
++
++  void NoteJoin(u32 slot) {
++    if (slot < users_.size() && !Get(slot)) joining_.store(slot);
++  }
++
++  template <typename Connected>
++  u32 JoiningSlot(Connected connected) {
++    const u32 last = joining_.exchange(4);
++    if (!Get(0)) return 0;
++    if (last < 4 && !Get(last) && connected(last)) return last;
++    for (u32 i = 1; i < 4; ++i) if (!Get(i) && connected(i)) return i;
++    return 4;
++  }
++
++  std::atomic<bool> picking{false};
++  std::atomic<bool> ask_at_start{false};
++
++ private:
++  std::mutex sign_in_;
++  std::array<std::atomic<UserProfile*>, 4> users_{};
++  std::atomic<u32> joining_{4};
++};
++
++}  // namespace rex::xam
+--- /dev/null
++++ b/src/xam/profile_picker.cpp
+@@ -0,0 +1,79 @@
++#include "xam/xam_ui.h"
++#include "xam/xam_module.h"
++#include "xam/xam_state.h"
++#include "xam/profile_store.h"
++#include <rex/ui/ui_system.h>
++#include <rex/logging/log_category.h>
++
++namespace rex::xam {
++namespace {
++
++// ShowPrompt owns its callback, including cancellation when the title exits.
++// Keep a single balanced UI notification across the list and keyboard.
++void FinishPicker(XAMState& state) {
++  state.DecrementShownPrompts();
++  state.GetTitle().notifier.BroadcastNotification(0xA, state.players.Mask());
++  state.GetTitle().notifier.BroadcastNotification(0x9, 0);
++  state.players.picking = false;
++}
++
++void Pick(XAMState& state, u32 slot, std::string message = {}) {
++  auto choices = ProfileStore(state.GetTitle().user_data_root).List();
++  std::erase_if(choices, [&](const auto& p) { return state.players.Find(static_cast<u32>(p.id)); });
++  ui::PromptConfig config{.title = std::format("Player {} - Choose a profile", slot + 1),
++                          .body = std::move(message), .choice_list = true};
++  for (auto& choice : choices) config.buttons.push_back(choice.name);
++  config.buttons.emplace_back("+ New profile");
++  config.buttons.emplace_back("Cancel");
++  state.GetUI()->ShowPrompt(std::move(config), [&state, slot, choices = std::move(choices)](ui::PromptResult result) {
++    if (FindCurrentXAM() != &state) return;
++    if (result.canceled || result.button > choices.size() || !state.GetUI()) {
++      FinishPicker(state);
++    } else if (result.button < choices.size()) {
++      if (state.SignIn(slot, choices[result.button])) FinishPicker(state);
++      else Pick(state, slot, "That profile is in use.");
++    } else {
++      ui::PromptConfig name{.title = std::format("Player {} - New profile", slot + 1),
++                            .body = "Enter a name (15 bytes maximum).", .text_input = true,
++                            .max_length = 15};
++      state.GetUI()->ShowPrompt(std::move(name), [&state, slot](ui::PromptResult input) {
++        if (FindCurrentXAM() != &state) return;
++        if (!input.canceled && state.GetUI()) {
++          std::string error;
++          auto profile = ProfileStore(state.GetTitle().user_data_root)
++                           .Create(state.players, input.text, error);
++          if (!profile || !state.SignIn(slot, *profile)) {
++            Pick(state, slot, error);
++            return;
++          }
++        }
++        FinishPicker(state);
++      });
++    }
++  });
++}
++
++}  // namespace
++
++void ShowProfilePicker(bool startup) {
++  auto& state = CurrentXAM();
++  auto& players = state.players;
++  if (players.picking.exchange(true)) return;
++  if (startup && (players.Get(0) || !players.ask_at_start)) {
++    players.picking = false;
++    return;
++  }
++  auto* input = state.GetInput();
++  u32 slot = players.JoiningSlot([&](u32 i) { return input && input->GetCapabilities(i).has_value(); });
++  state.IncrementShownPrompts();
++  state.GetTitle().notifier.BroadcastNotification(0x9, 1);
++  if (slot >= 4 || GetXAMSettings().headless->Get() || !state.GetUI() || !state.GetUI()->HasWindow()) {
++    FinishPicker(state);
++    return;
++  }
++  players.ask_at_start = false;
++  REXSYS_INFO("Opening local profile picker for Player {}", slot + 1);
++  Pick(state, slot);
++}
++
++}  // namespace rex::xam
+--- /dev/null
++++ b/src/xam/profile_store.h
+@@ -0,0 +1,121 @@
++#pragma once
++
++#include "xam/local_profile.h"
++#include <rex/string/text.h>
++#include <algorithm>
++#include <charconv>
++#include <cctype>
++#include <format>
++#include <fstream>
++#include <map>
++#include <optional>
++#include <random>
++
++namespace rex::xam {
++
++// Same metadata as the launcher. Only the numeric XUID becomes a path.
++class ProfileStore {
++ public:
++  explicit ProfileStore(std::filesystem::path root) : root_(std::move(root)) {}
++
++  static std::string Clean(std::string name) {
++    auto first = name.find_first_not_of(" \t\r\n");
++    if (first == std::string::npos) return {};
++    name = name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
++    if (name.size() > 15 || std::ranges::any_of(name, [](unsigned char c) {
++          return c < 32 || c == 127;
++        }) || string::ToUTF8(string::ToUTF16(name)) != name) return {};
++    return name;
++  }
++
++  std::vector<LocalProfile> List() const {
++    std::map<u64, std::string> entries;
++    for (bool labels : {false, true}) {
++      std::error_code ec;
++      auto dir = labels ? root_ / "profiles" : root_;
++      for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
++        const auto& path = it->path();
++        if (labels ? path.extension() != ".name" : !it->is_directory(ec)) continue;
++        auto text = string::PathToUTF8(labels ? path.stem() : path.filename());
++        if (text.size() != 16) continue;
++        u64 id = 0;
++        auto result = std::from_chars(text.data(), text.data() + 16, id, 16);
++        if (result.ec != std::errc{} || result.ptr != text.data() + 16 ||
++            !static_cast<u32>(id) || (id & 0x00C0000000000000ULL)) continue;
++        if (labels) {
++          std::ifstream file(path, std::ios::binary);
++          char raw[64]{};
++          file.read(raw, sizeof(raw));
++          auto name = Clean(std::string(raw, file.gcount()));
++          if (!name.empty()) entries[id] = name;
++        } else {
++          entries.try_emplace(id);
++        }
++      }
++    }
++    std::vector<LocalProfile> profiles;
++    for (auto& [id, name] : entries) {
++      const auto offset = id - kDefault;
++      if (name.empty()) {
++        if (!offset) name = "User";
++        else if (offset <= 3) name = std::format("Guest{}", offset + 1);
++        else if (offset <= 65535 * 4 && offset % 4 == 0) name = std::format("User{}", offset / 4);
++        else name = std::format("Player {:04X}", id & 0xFFFF);
++      }
++      profiles.push_back({id, name});
++    }
++    std::ranges::sort(profiles, [](const auto& a, const auto& b) {
++      if ((a.id == kDefault) != (b.id == kDefault)) return a.id == kDefault;
++      return a.name < b.name;
++    });
++    return profiles;
++  }
++
++  std::optional<LocalProfile> Create(const LocalPlayers& players, std::string text,
++                                      std::string& error) const {
++    auto name = Clean(std::move(text));
++    error = "Enter a name of 1 to 15 UTF-8 bytes.";
++    if (name.empty()) return {};
++    auto profiles = List();
++    auto same = [&](const std::string& other) {
++      return std::ranges::equal(name, other, [](unsigned char a, unsigned char b) {
++        return std::tolower(a) == std::tolower(b);
++      });
++    };
++    error = "That name is already in use.";
++    for (const auto& profile : profiles) if (same(profile.name)) return {};
++    for (u32 i = 0; i < 4; ++i) {
++      auto* user = players.Get(i);
++      if (user && same(user->GetName())) return {};
++    }
++    error = "Unable to save the profile. Check the save folder.";
++    std::error_code ec;
++    auto directory = root_ / "profiles";
++    std::filesystem::create_directories(directory, ec);
++    if (ec) return {};
++    std::random_device random;
++    for (int attempt = 0; attempt < 64; ++attempt) {
++      const u32 low = random();
++      const u64 id = (kDefault & 0xFFFFFFFF00000000ULL) | low;
++      if (!low || id - kDefault <= 65535 * 4 || players.Find(low)) continue;
++      if (std::ranges::any_of(profiles, [low](const auto& p) { return static_cast<u32>(p.id) == low; })) continue;
++      auto path = directory / std::format("{:016X}.name", id);
++      std::ofstream file(path, std::ios::binary | std::ios::noreplace);
++      if (!file) continue;
++      file << name;
++      file.close();
++      if (!file) {
++        std::filesystem::remove(path, ec);
++        return {};
++      }
++      return LocalProfile{id, name};
++    }
++    return {};
++  }
++
++ private:
++  static constexpr u64 kDefault = 0xB13EBABEBABEBABEULL;
++  std::filesystem::path root_;
++};
++
++}  // namespace rex::xam
+--- a/src/xam/user_profile.cpp
++++ b/src/xam/user_profile.cpp
+@@ -18,25 +18,59 @@
+ #include <rex/logging/log_category.h>
+ #include <rex/platform/file.h>
+ #include <rex/platform/process.h>
++#include <rex/string/text.h>
+ #include <rex/xam/content_manager.h>
+ #include <rex/xam/user_profile.h>
+ 
+ namespace rex::xam {
+ 
+-UserProfile::UserProfile() {
+-  // A title rejects any XUID with bits 54 or 55 set (mask 0x00C0000000000000).
+-  xuid_ = 0xB13EBABEBABEBABE;
+-  name_ = "User";
+-
+-  // Preserve the stock save folder unless a second LAN player explicitly
+-  // selects another local identity. Match the previous SOTR instance numbering.
+-  if (auto value = platform::GetEnvironmentValue("SOTR_SYSTEMLINK_INSTANCE")) {
+-    u16 instance = 0;
+-    const char* end = value->data() + value->size();
+-    const auto parsed = std::from_chars(value->data(), end, instance);
+-    if (parsed.ec == std::errc{} && parsed.ptr == end && instance) {
+-      xuid_ += static_cast<u64>(instance) << 2;
+-      name_ = std::format("User{}", instance);
++UserProfile::UserProfile() : UserProfile(0, {}) {}
++
++UserProfile::UserProfile(u64 selected_id, std::string selected_name) {
++  if (selected_id) {
++    xuid_ = selected_id;
++    name_ = std::move(selected_name);
++  } else {
++    // A title rejects any XUID with bits 54 or 55 set (mask 0x00C0000000000000).
++    xuid_ = 0xB13EBABEBABEBABE;
++    name_ = "User";
++
++    // Preserve the stock save folder unless a second LAN player explicitly
++    // selects another local identity. Match the previous SOTR instance numbering.
++    if (auto value = platform::GetEnvironmentValue("SOTR_SYSTEMLINK_INSTANCE")) {
++      u16 instance = 0;
++      const char* end = value->data() + value->size();
++      const auto parsed = std::from_chars(value->data(), end, instance);
++      if (parsed.ec == std::errc{} && parsed.ptr == end && instance) {
++        xuid_ += static_cast<u64>(instance) << 2;
++        name_ = std::format("User{}", instance);
++      }
++    }
++
++    // The launcher resolves the profile in this build's save root. An explicit
++    // profile takes precedence over the fallback System Link instance.
++    if (auto value = platform::GetEnvironmentValue("SOTR_PROFILE"); value && *value != "ingame") {
++      u64 id = 0;
++      const char* end = value->data() + value->size();
++      const auto parsed = std::from_chars(value->data(), end, id, 16);
++      if (value->size() == 16 && parsed.ec == std::errc{} && parsed.ptr == end &&
++          id && id != UINT64_MAX && !(id & 0x00C0000000000000ULL)) {
++        xuid_ = id;
++      } else {
++        REXSYS_WARN("Ignoring invalid local profile XUID");
++      }
++    }
++    if (auto name = platform::GetEnvironmentValue("SOTR_USERNAME")) {
++      // X_USER_SIGNIN_INFO has 16 bytes including the terminator.
++      if (name->size() > 15) {
++        size_t end = 15;
++        while (end && (static_cast<unsigned char>((*name)[end]) & 0xC0) == 0x80) --end;
++        name->resize(end);
++      }
++      if (!name->empty() && name->find_first_of("\r\n\t") == std::string::npos &&
++          string::ToUTF8(string::ToUTF16(*name)) == *name) {
++        name_ = *name;
++      }
+     }
+   }
+ 
+--- a/src/xam/xam_content.cpp
++++ b/src/xam/xam_content.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include "xam/xam_state.h"
++#include "xam/local_profile.h"
+ #include <cstring>
+ #include <vector>
+ 
+@@ -59,7 +60,7 @@
+   return kernel::X_ERROR_NOT_FOUND;
+ }
+ 
+-u32 XamContentCreateEnumerator_entry([[maybe_unused]] u32 user_index, u32 device_id,
++u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id,
+                                      u32 content_type, [[maybe_unused]] u32 content_flags,
+                                      u32 items_per_enumerate, MappedU32 buffer_size_ptr,
+                                      MappedU32 handle_out) {
+@@ -77,8 +78,10 @@
+     *buffer_size_ptr = sizeof(kernel::XCONTENT_DATA) * items_per_enumerate;
+   }
+ 
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
+-
++  u64 xuid = CurrentXAM().players.Owner(user_index);
++
++  if (!xuid && content_type == std::to_underlying(kernel::XContentType::kSavedGame))
++    return kernel::X_ERROR_NO_SUCH_USER;
+   StaticItemList items(items_per_enumerate, sizeof(kernel::XCONTENT_DATA));
+ 
+   if (!device_info || device_info->device_id == rex::xam::DummyDeviceID::kHDD) {
+@@ -90,7 +93,7 @@
+       *item = content_data;
+     }
+ 
+-    if (xuid != 0) {
++    if (xuid != 0 && content_type != std::to_underlying(kernel::XContentType::kSavedGame)) {
+       auto common_datas = CurrentXAM().GetContentManager().ListContent(
+           std::to_underlying(rex::xam::DummyDeviceID::kHDD), 0,
+           static_cast<rex::kernel::XContentType>(content_type));
+@@ -126,10 +129,10 @@
+ 
+ enum class DispositionState : u8 { kUnknown = 0, kCreate = 1, kOpen = 2 };
+ 
+-u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
++u32 CreateAndMountContent(u32 user_index, MappedString root_name, MappedVoid content_data_ptr,
+                           u32 content_data_size, u32 flags, MappedU32 disposition_ptr,
+                           MappedU32 license_mask_ptr, MappedVoid overlapped_ptr) {
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
++  u64 xuid = CurrentXAM().players.Owner(user_index);
+ 
+   kernel::XCONTENT_AGGREGATE_DATA content_data;
+   if (content_data_size == sizeof(kernel::XCONTENT_DATA)) {
+@@ -141,6 +144,11 @@
+     return kernel::X_ERROR_INVALID_PARAMETER;
+   }
+ 
++  if (content_data.content_type == kernel::XContentType::kSavedGame) {
++    xuid = CurrentXAM().players.Owner(user_index, content_data.xuid);
++    if (!xuid) return kernel::X_ERROR_ACCESS_DENIED;
++    content_data.xuid = xuid;
++  }
+   if (content_data.content_type == rex::kernel::XContentType::kMarketplaceContent) {
+     xuid = 0;
+   }
+@@ -269,18 +277,18 @@
+   }
+ }
+ 
+-u32 XamContentCreateEx_entry([[maybe_unused]] u32 user_index, MappedString root_name,
++u32 XamContentCreateEx_entry(u32 user_index, MappedString root_name,
+                              MappedVoid content_data_ptr, u32 flags, MappedU32 disposition_ptr,
+                              MappedU32 license_mask_ptr, [[maybe_unused]] u32 cache_size,
+                              [[maybe_unused]] u64 content_size, MappedVoid overlapped_ptr) {
+-  return CreateAndMountContent(root_name, content_data_ptr, sizeof(kernel::XCONTENT_DATA), flags,
++  return CreateAndMountContent(user_index, root_name, content_data_ptr, sizeof(kernel::XCONTENT_DATA), flags,
+                                disposition_ptr, license_mask_ptr, overlapped_ptr);
+ }
+ 
+-u32 XamContentCreate_entry([[maybe_unused]] u32 user_index, MappedString root_name,
++u32 XamContentCreate_entry(u32 user_index, MappedString root_name,
+                            MappedVoid content_data_ptr, u32 flags, MappedU32 disposition_ptr,
+                            MappedU32 license_mask_ptr, MappedVoid overlapped_ptr) {
+-  return CreateAndMountContent(root_name, content_data_ptr, sizeof(kernel::XCONTENT_DATA), flags,
++  return CreateAndMountContent(user_index, root_name, content_data_ptr, sizeof(kernel::XCONTENT_DATA), flags,
+                                disposition_ptr, license_mask_ptr, overlapped_ptr);
+ }
+ 
+@@ -288,7 +296,7 @@
+                                    MappedU32 disposition_ptr, MappedU32 license_mask_ptr,
+                                    [[maybe_unused]] u32 cache_size,
+                                    [[maybe_unused]] u64 content_size, MappedVoid overlapped_ptr) {
+-  return CreateAndMountContent(root_name, content_data_ptr, sizeof(kernel::XCONTENT_AGGREGATE_DATA),
++  return CreateAndMountContent(0xFE, root_name, content_data_ptr, sizeof(kernel::XCONTENT_AGGREGATE_DATA),
+                                flags, disposition_ptr, license_mask_ptr, overlapped_ptr);
+ }
+ 
+@@ -325,13 +333,15 @@
+   }
+ }
+ 
+-u32 XamContentGetCreator_entry([[maybe_unused]] u32 user_index, MappedVoid content_data_ptr,
++u32 XamContentGetCreator_entry(u32 user_index, MappedVoid content_data_ptr,
+                                MappedU32 is_creator_ptr, MappedU64 creator_xuid_ptr,
+                                MappedVoid overlapped_ptr) {
+   auto result = kernel::X_ERROR_SUCCESS;
+ 
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
++  u64 xuid = CurrentXAM().players.Owner(user_index);
+   kernel::XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.As<kernel::XCONTENT_DATA*>();
++  if (content_data.content_type == kernel::XContentType::kSavedGame && !xuid)
++    return kernel::X_ERROR_NO_SUCH_USER;
+ 
+   bool content_exists = CurrentXAM().GetContentManager().HasContent(xuid, content_data);
+ 
+@@ -360,13 +370,15 @@
+   }
+ }
+ 
+-u32 XamContentGetThumbnail_entry([[maybe_unused]] u32 user_index, MappedVoid content_data_ptr,
++u32 XamContentGetThumbnail_entry(u32 user_index, MappedVoid content_data_ptr,
+                                  MappedVoid buffer_ptr, MappedU32 buffer_size_ptr,
+                                  MappedVoid overlapped_ptr) {
+   REX_ASSERT(buffer_size_ptr != nullptr);
+   u32 buffer_size = *buffer_size_ptr;
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
++  u64 xuid = CurrentXAM().players.Owner(user_index);
+   kernel::XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.As<kernel::XCONTENT_DATA*>();
++  if (content_data.content_type == kernel::XContentType::kSavedGame && !xuid)
++    return kernel::X_ERROR_NO_SUCH_USER;
+ 
+   std::vector<u8> buffer;
+   auto thumbnail = CurrentXAM().GetContentManager().GetContentThumbnail(xuid, content_data);
+@@ -396,11 +408,13 @@
+   }
+ }
+ 
+-u32 XamContentSetThumbnail_entry([[maybe_unused]] u32 user_index, MappedVoid content_data_ptr,
++u32 XamContentSetThumbnail_entry(u32 user_index, MappedVoid content_data_ptr,
+                                  MappedVoid buffer_ptr, u32 buffer_size,
+                                  MappedVoid overlapped_ptr) {
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
++  u64 xuid = CurrentXAM().players.Owner(user_index);
+   kernel::XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.As<kernel::XCONTENT_DATA*>();
++  if (content_data.content_type == kernel::XContentType::kSavedGame && !xuid)
++    return kernel::X_ERROR_NO_SUCH_USER;
+ 
+   // Buffer is PNG data.
+   auto buffer =
+@@ -417,10 +431,12 @@
+   }
+ }
+ 
+-u32 XamContentDelete_entry([[maybe_unused]] u32 user_index, MappedVoid content_data_ptr,
++u32 XamContentDelete_entry(u32 user_index, MappedVoid content_data_ptr,
+                            MappedVoid overlapped_ptr) {
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
++  u64 xuid = CurrentXAM().players.Owner(user_index);
+   kernel::XCONTENT_AGGREGATE_DATA content_data = *content_data_ptr.As<kernel::XCONTENT_DATA*>();
++  if (content_data.content_type == kernel::XContentType::kSavedGame && !xuid)
++    return kernel::X_ERROR_NO_SUCH_USER;
+ 
+   auto result =
+       kernel::ToXResult(CurrentXAM().GetContentManager().DeleteContent(xuid, content_data));
+@@ -436,9 +452,15 @@
+ 
+ u32 XamContentDeleteInternal_entry(MappedVoid content_data_ptr, MappedVoid overlapped_ptr) {
+   // Internal variants wrap the public call with 0xFE as the user index.
+-  u64 xuid = CurrentXAM().GetUserProfile().GetXUID();
++  constexpr u32 user_index = 0xFE;
++  u64 xuid = CurrentXAM().players.Owner(user_index);
+   kernel::XCONTENT_AGGREGATE_DATA content_data =
+       *content_data_ptr.As<kernel::XCONTENT_AGGREGATE_DATA*>();
++  if (content_data.content_type == kernel::XContentType::kSavedGame) {
++    xuid = CurrentXAM().players.Owner(user_index, content_data.xuid);
++    if (!xuid) return kernel::X_ERROR_ACCESS_DENIED;
++    content_data.xuid = xuid;
++  }
+ 
+   auto result =
+       kernel::ToXResult(CurrentXAM().GetContentManager().DeleteContent(xuid, content_data));
+--- a/src/xam/xam_content_aggregate.cpp
++++ b/src/xam/xam_content_aggregate.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include "xam/xam_state.h"
++#include "xam/local_profile.h"
+ #include "xam/xam_ui.h"
+ #include <rex/filesystem/file_system.h>
+ #include <rex/kernel/types/content.h>
+@@ -84,6 +85,10 @@
+   auto content_type_enum = static_cast<rex::kernel::XContentType>(content_type);
+ 
+   u64 profile_xuid = CurrentXAM().GetUserProfile().GetXUID();
++  if (content_type_enum == kernel::XContentType::kSavedGame) {
++    xuid = CurrentXAM().players.Owner(0xFE, xuid);
++    if (!xuid) return kernel::X_ERROR_ACCESS_DENIED;
++  }
+ 
+   if (!device_info || device_info->device_type == rex::xam::DeviceType::kHDD) {
+     std::vector<u32> title_ids{kernel::kRunningTitleID};
+@@ -102,10 +107,11 @@
+         REX_ASSERT(item != nullptr);
+         if (item) {
+           *item = content_data;
++          if (content_type_enum == kernel::XContentType::kSavedGame) item->xuid = xuid;
+         }
+       }
+ 
+-      if (profile_xuid != 0) {
++      if (profile_xuid != 0 && content_type_enum != kernel::XContentType::kSavedGame) {
+         auto common_datas = CurrentXAM().GetContentManager().ListContent(
+             std::to_underlying(rex::xam::DummyDeviceID::kHDD), 0, content_type_enum, title_id);
+         for (const auto& content_data : common_datas) {
+--- a/src/xam/xam_input.cpp
++++ b/src/xam/xam_input.cpp
+@@ -125,6 +125,9 @@
+   if (!result) {
+     return ToInputResult(result.error());
+   }
++  if (result->state.buttons & (hid::kPadA | hid::kPadStart)) {
++    CurrentXAM().players.NoteJoin(actual_user_index);
++  }
+   if (input_state) {
+     X_INPUT_STATE* out = input_state;
+     *out = ToXInputState(*result);
+@@ -164,7 +167,12 @@
+     *out = {};
+     return kernel::X_ERROR_DEVICE_NOT_CONNECTED;
+   }
+-  return TakeInputKeystroke(*input, user, flags, *out);
++  const u32 result = TakeInputKeystroke(*input, user, flags, *out);
++  if (result == kernel::X_ERROR_SUCCESS && (out->flags & 1) &&
++      (out->virtual_key == 0x5800 || out->virtual_key == 0x5814)) {
++    CurrentXAM().players.NoteJoin(out->user_index);
++  }
++  return result;
+ }
+ 
+ }  // namespace
+@@ -186,7 +194,7 @@
+ i32 XamUserGetDeviceContext_entry(u32 user_index, [[maybe_unused]] u32 unk, MappedU32 out_ptr) {
+   // Titles read the output as zero when the call fails.
+   *out_ptr = 0;
+-  if (!user_index || (user_index & 0xFF) == 0xFF) {
++  if (!user_index || (user_index & 0xFF) == 0xFF || CurrentXAM().players.Get(user_index)) {
+     return kernel::X_E_SUCCESS;
+   } else {
+     return static_cast<i32>(kernel::X_E_DEVICE_NOT_CONNECTED);
+--- a/src/xam/xam_state.cpp
++++ b/src/xam/xam_state.cpp
+@@ -3,6 +3,8 @@
+ #include <atomic>
+ 
+ #include <rex/assert.h>
++#include <rex/platform/process.h>
++#include "xam/xam_module.h"
+ #include <rex/module.h>
+ #include <rex/logging/log_category.h>
+ #include <rex/xam/title_lifecycle.h>
+@@ -55,12 +57,30 @@
+   content_manager_ = std::make_unique<ContentManager>(title_, *user_profile_);
+   user_profile_->SetContentManager(*content_manager_,
+                                    [this] { return content_manager_->GetTitleID(); });
++  if (platform::GetEnvironmentValue("SOTR_PROFILE") == "ingame" && !GetXAMSettings().headless->Get()) {
++    players.ask_at_start = true;
++  } else {
++    players.SignIn(0, *user_profile_);
++    REXSYS_INFO("Local profile {:016X} signed in as Player 1", user_profile_->GetXUID());
++  }
+   achievement_manager_ = std::make_unique<AchievementManager>();
+   app_manager_->RegisterApp(std::make_unique<apps::XMPApp>(title_));
+   app_manager_->RegisterApp(std::make_unique<apps::XGIApp>(title_, *achievement_manager_));
+   app_manager_->RegisterApp(std::make_unique<apps::XLiveBaseApp>(title_));
+   app_manager_->RegisterApp(std::make_unique<apps::XAMApp>(title_, *content_manager_));
+   g_current.store(this, std::memory_order_release);
++}
++
++bool XAMState::SignIn(u32 slot, const LocalProfile& profile) {
++  if (slot >= 4 || players.Get(slot)) return false;
++  auto user = std::make_unique<UserProfile>(profile.id, profile.name);
++  auto manager = std::make_unique<ContentManager>(title_, *user);
++  user->SetContentManager(*manager, [this] { return GetTitleID(); });
++  if (!players.SignIn(slot, *user)) return false;
++  local_profiles_[slot] = std::move(user);
++  settings_managers_[slot] = std::move(manager);
++  REXSYS_INFO("Local profile {:016X} signed in as Player {}", profile.id, slot + 1);
++  return true;
+ }
+ 
+ XAMState::~XAMState() {
+--- a/src/xam/xam_state.h
++++ b/src/xam/xam_state.h
+@@ -36,6 +36,7 @@
+ #include "xam/achievement_manager.h"
+ #include "xam/content_manager.h"
+ #include "xam/system_link.h"
++#include "xam/local_profile.h"
+ 
+ namespace rex::ui {
+ class IUISystem;
+@@ -82,7 +83,12 @@
+ 
+   AchievementManager& GetAchievementManager() { return *achievement_manager_; }
+ 
+-  rex::xam::UserProfile& GetUserProfile() { return *user_profile_; }
++  LocalPlayers players;
++  bool SignIn(u32 slot, const LocalProfile& profile);
++  UserProfile& GetUserProfile() {
++    auto* first = players.Get(0);
++    return first ? *first : *user_profile_;
++  }
+ 
+   rex::xam::AppManager& GetAppManager() { return *app_manager_; }
+ 
+@@ -203,6 +209,10 @@
+   std::unique_ptr<rex::xam::AppManager> app_manager_;
+   std::unique_ptr<rex::xam::UserProfile> user_profile_;
+   std::unique_ptr<ContentManager> content_manager_;
++  // Each title-settings cache gets its own path resolver. Package mounts
++  // remain shared so XamContentClose can find them by device name.
++  std::array<std::unique_ptr<ContentManager>, 4> settings_managers_;
++  std::array<std::unique_ptr<UserProfile>, 4> local_profiles_;
+   std::unique_ptr<AchievementManager> achievement_manager_;
+   std::mutex heap_mutex_;
+   std::unordered_map<u32, u32> heap_blocks_;
+--- a/src/xam/xam_ui.h
++++ b/src/xam/xam_ui.h
+@@ -20,6 +20,7 @@
+ 
+ /** Reports whether an XAM dialog is on screen. */
+ bool XAMIsUIActive();
++void ShowProfilePicker(bool startup = false);
+ 
+ }  // namespace xam
+ }  // namespace rex
+--- a/src/xam/xam_user.cpp
++++ b/src/xam/xam_user.cpp
+@@ -51,8 +51,8 @@
+   u32 result = kernel::X_E_NO_SUCH_USER;
+   u64 xuid = 0;
+   if (user_index < 4) {
+-    if (user_index == 0) {
+-      auto& user_profile = CurrentXAM().GetUserProfile();
++    if (CurrentXAM().players.Get(user_index)) {
++      auto& user_profile = *CurrentXAM().players.Get(user_index);
+       auto type = user_profile.GetType() & type_mask;
+       if (type & (1 | 2 | 4)) {
+         xuid = user_profile.GetXUID();
+@@ -67,14 +67,9 @@
+ }
+ 
+ u32 XamUserGetSigninState_entry(u32 user_index) {
+-  u32 signin_state = 0;
+-  if (user_index < 4) {
+-    if (user_index == 0) {
+-      auto& user_profile = CurrentXAM().GetUserProfile();
+-      signin_state = user_profile.GetSigninState();
+-    }
+-  }
+-  return signin_state;
++  if (user_index == 0 && CurrentXAM().players.ask_at_start) ShowProfilePicker(true);
++  auto* user = CurrentXAM().players.Get(user_index);
++  return user ? user->GetSigninState() : 0;
+ }
+ 
+ struct X_USER_SIGNIN_INFO {
+@@ -94,11 +89,11 @@
+   }
+ 
+   std::memset(info, 0, sizeof(X_USER_SIGNIN_INFO));
+-  if (user_index) {
++  if (!CurrentXAM().players.Get(user_index)) {
+     return static_cast<i32>(kernel::X_E_NO_SUCH_USER);
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
++  auto& user_profile = *CurrentXAM().players.Get(user_index);
+   info->xuid = user_profile.GetXUID();
+   info->signin_state = user_profile.GetSigninState();
+   rex::string::CopyTruncating(info->name, user_profile.GetName(), rex::CountOf(info->name));
+@@ -110,11 +105,11 @@
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  if (user_index) {
++  if (!CurrentXAM().players.Get(user_index)) {
+     return kernel::X_E_NO_SUCH_USER;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
++  auto& user_profile = *CurrentXAM().players.Get(user_index);
+   const auto& user_name = user_profile.GetName();
+   rex::string::CopyTruncating(buffer, user_name, std::min(buffer_len, static_cast<u32>(16)));
+   return kernel::X_E_SUCCESS;
+@@ -125,7 +120,7 @@
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  if (user_index) {
++  if (!CurrentXAM().players.Get(user_index)) {
+     return kernel::X_E_NO_SUCH_USER;
+   }
+ 
+@@ -133,7 +128,7 @@
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
++  auto& user_profile = *CurrentXAM().players.Get(user_index);
+   auto user_name = rex::string::ToUTF16(user_profile.GetName());
+   rex::string::CopyAndSwapTruncating(buffer, user_name, std::min(buffer_len, static_cast<u32>(16)));
+   return kernel::X_E_SUCCESS;
+@@ -192,7 +187,7 @@
+     return kernel::X_ERROR_INSUFFICIENT_BUFFER;
+   }
+ 
+-  if (!by_xuid && user_index) {
++  if (!by_xuid && !CurrentXAM().players.Get(user_index)) {
+     if (overlapped) {
+       CurrentTitle().overlapped_dispatcher.Complete(
+           CurrentTitle().membase.HostToGuestVirtual(overlapped),
+@@ -202,8 +197,6 @@
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
+-
+   auto out_header = reinterpret_cast<X_USER_READ_PROFILE_SETTINGS*>(buffer);
+   auto out_setting = reinterpret_cast<rex::xam::X_USER_PROFILE_SETTING*>(&out_header[1]);
+   out_header->setting_count = xuid_entries * setting_count;
+@@ -213,12 +206,12 @@
+       CurrentTitle().membase.HostToGuestVirtual(buffer), buffer, buffer_size, needed_header_size);
+   for (u32 x = 0; x < xuid_entries; ++x) {
+     const u64 xuid = by_xuid ? static_cast<u64>(xuids[x]) : 0;
+-    const bool own_profile = !by_xuid || xuid == user_profile.GetXUID();
++    auto* user = by_xuid ? CurrentXAM().players.Find(xuid) : CurrentXAM().players.Get(user_index);
+     for (u32 n = 0; n < setting_count; ++n) {
+       u32 setting_id = setting_ids[n];
+       rex::xam::UserProfile::Setting* setting =
+-          own_profile ? user_profile.GetSetting(setting_id) : nullptr;
+-      if (own_profile && !setting) {
++          user ? user->GetSetting(setting_id) : nullptr;
++      if (user && !setting) {
+         REX_XAM_STUB("XamUserReadProfileSettingsEx setting {:08X}", setting_id);
+       }
+ 
+@@ -270,7 +263,7 @@
+     return kernel::X_ERROR_INVALID_PARAMETER;
+   }
+ 
+-  if (user_index) {
++  if (!CurrentXAM().players.Get(user_index)) {
+     if (overlapped) {
+       CurrentTitle().overlapped_dispatcher.Complete(overlapped.GetGuestAddress(),
+                                                     {.result = kernel::X_ERROR_NO_SUCH_USER});
+@@ -279,7 +272,7 @@
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
++  auto& user_profile = *CurrentXAM().players.Get(user_index);
+ 
+   for (u32 n = 0; n < setting_count; ++n) {
+     const rex::xam::X_USER_PROFILE_SETTING& setting = settings[n];
+@@ -333,7 +326,7 @@
+       return kernel::X_ERROR_INVALID_PARAMETER;
+     }
+ 
+-    if (user_index) {
++    if (!CurrentXAM().players.Get(user_index)) {
+       return kernel::X_ERROR_NO_SUCH_USER;
+     }
+   }
+@@ -343,7 +336,7 @@
+ }
+ 
+ u32 XamUserContentRestrictionGetFlags_entry(u32 user_index, MappedU32 out_flags) {
+-  if (user_index) {
++  if (!CurrentXAM().players.Get(user_index)) {
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+ 
+@@ -353,7 +346,7 @@
+ 
+ u32 XamUserContentRestrictionGetRating_entry(u32 user_index, [[maybe_unused]] u32 unk1,
+                                              MappedU32 out_unk2, MappedU32 out_unk3) {
+-  if (user_index) {
++  if (!CurrentXAM().players.Get(user_index)) {
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+ 
+@@ -384,7 +377,7 @@
+   if (user_index >= 4) {
+     return kernel::X_ERROR_INVALID_PARAMETER;
+   }
+-  if (user_index) {
++  if (!CurrentXAM().players.Get(user_index)) {
+     return kernel::X_ERROR_NO_SUCH_USER;
+   }
+   return 6;
+@@ -399,8 +392,8 @@
+   if (user_index >= 4) {
+     result = kernel::X_ERROR_INVALID_PARAMETER;
+   } else {
+-    if (user_index == 0) {
+-      auto& user_profile = CurrentXAM().GetUserProfile();
++    if (CurrentXAM().players.Get(user_index)) {
++      auto& user_profile = *CurrentXAM().players.Get(user_index);
+       if (user_profile.GetSigninState() == 0) {
+         result = kernel::X_ERROR_NOT_LOGGED_ON;
+       } else {
+@@ -432,10 +425,7 @@
+ }
+ 
+ u32 XamShowSigninUI_entry([[maybe_unused]] u32 unk, [[maybe_unused]] u32 unk_mask) {
+-  // XN_SYS_SIGNINCHANGED
+-  CurrentTitle().notifier.BroadcastNotification(0x0000000A, 1);
+-  // XN_SYS_UI with the UI off.
+-  CurrentTitle().notifier.BroadcastNotification(0x00000009, 0);
++  ShowProfilePicker();
+   return kernel::X_ERROR_SUCCESS;
+ }
+ 

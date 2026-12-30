@@ -7,7 +7,6 @@
 // screen, so there is no control-mode row; only the mouse-as-camera toggle and
 // the key remap stay here.
 
-import { IN_GAME } from './profiles.js';
 import { FPS } from './state.js';
 import { ASPECTS, HEIGHTS, dynamicFloors } from './shadow.js';
 
@@ -73,9 +72,10 @@ export function createMainView(ctx, editAspect) {
     if (rules.glyphs()) rows.push({ key: 'glyphs', label: t('menu.buttonIcons'), opts: opts(['Xbox', 'PlayStation', t('value.auto')]), tip: t('menu.buttonIcons.tip') });
     // Player 1's profile, from the chosen build's save folder (hosts that keep profiles).
     if (ctx.profiles) {
-      // Choose in game is always offered, last: the game then asks Player 1 at start.
-      rows.push({ key: 'profile', label: t('menu.profile'), tip: t('menu.profile.tip'),
-        opts: ctx.profiles.list().map(p => ({ v: p.xuid, t: p.name })).concat([{ v: IN_GAME, t: t('menu.profile.inGame') }]) });
+      const profiles = ctx.profiles.list().map(p => ({ v: p.xuid, t: p.name }));
+      if (!profiles.length) profiles.push({ v: '', t: ctx.settings.username || 'User' });
+      profiles.push({ v: 'ingame', t: t('menu.profile.inGame') });
+      rows.push({ key: 'profile', label: t('menu.profile'), tip: t('menu.profile.tip'), opts: profiles });
       rows.push({ key: 'profiles', label: t('menu.manageProfiles'), nav: 'profiles', novals: true, opts: [] });
     }
     rows.push({ key: 'remap', label: t('menu.remap'), tip: t('menu.remap.tip'), nav: 'remap', novals: true, opts: [] });

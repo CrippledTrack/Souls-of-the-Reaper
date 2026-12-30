@@ -105,6 +105,7 @@ pub(crate) fn discover(platform: Platform, launcher_dir: &Path, search: &[PathBu
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Caps<'a> {
+    pub(crate) local_profiles: bool,
     pub(crate) platform: &'static str,
     /// Renderers the page may offer: both on Windows (one executable holds
     /// them), Vulkan only on Linux and macOS.

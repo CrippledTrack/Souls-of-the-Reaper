@@ -21,7 +21,7 @@ pub struct Settings {
     /// gets when profiles are first listed (game/profiles.rs).
     pub username: String,
     /// The profile Player 1 plays (its XUID, in the chosen build's save folder);
-    /// "ingame" lets the player choose in game, empty means not chosen yet.
+    /// "ingame" opens the picker, empty uses the default user.
     pub profile: String,
     /// Vulkan adapter index. Use -1 for automatic selection.
     pub vulkan_device: i32,
@@ -77,6 +77,11 @@ pub fn parse_settings(data: &[u8]) -> Settings {
         }
     }
     let mut settings: Settings = serde_json::from_value(raw.clone()).unwrap_or_default();
+    if settings.username.is_empty() {
+        if let Some(name) = settings.ui_state.get("username").and_then(|v| v.as_str()) {
+            settings.username = super::clean_name(name);
+        }
+    }
     if raw.get("tu2") == Some(&serde_json::Value::Bool(true)) && raw.get("gameDirUpdate").is_none() {
         settings.game_dir_update = std::mem::take(&mut settings.game_dir);
         settings.user_data_root_update = std::mem::take(&mut settings.user_data_root);
@@ -193,6 +198,12 @@ mod tests {
     fn display_server_setting_loads_and_defaults_to_automatic() {
         assert_eq!(parse_settings(br#"{"videoDriver":"x11"}"#).video_driver, "x11");
         assert_eq!(parse_settings(br#"{"gameDir":"/g"}"#).video_driver, "");
+    }
+
+    #[test]
+    fn prior_ui_name_only_seeds_an_empty_default_name() {
+        assert_eq!(parse_settings(br#"{"uiState":{"username":" Player "}}"#).username, "Player");
+        assert_eq!(parse_settings(br#"{"username":"Me","uiState":{"username":"Old"}}"#).username, "Me");
     }
 
     #[test]

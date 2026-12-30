@@ -78,12 +78,22 @@ pub async fn launch_game(
         &options,
         settings.vulkan_device,
     )?;
+    let executable = options.executable(&build)?;
+    let mut command = Command::new(executable);
+    command.env_remove("SOTR_PROFILE").env_remove("SOTR_USERNAME");
+    if game::system_link_instance().is_none() {
+        if settings.profile == "ingame" {
+            command.env("SOTR_PROFILE", "ingame");
+        } else {
+            let profile = game::launch_profile(&user, &settings.profile, &settings.username)?;
+            command.env("SOTR_PROFILE", profile.xuid).env("SOTR_USERNAME", profile.name);
+        }
+    }
     write_settings(&host.settings_file, &settings)?;
 
     let stdio_log = user.join("launcher-stdio.log");
     let output = fs::File::create(&stdio_log).map_err(|e| e.to_string())?;
-    let executable = options.executable(&build)?;
-    let mut child = Command::new(executable)
+    let mut child = command
         .args(&args)
         .current_dir(executable.parent().unwrap())
         .stdout(Stdio::from(output.try_clone().map_err(|e| e.to_string())?))

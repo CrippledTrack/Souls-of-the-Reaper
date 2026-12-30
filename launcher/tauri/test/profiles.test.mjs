@@ -37,7 +37,7 @@ test('Player 1 plays the profile chosen on the main screen, from the chosen buil
   await tick();
   assert.equal(p.row('Profile').value, 'Friend', 'the saved profile');
   p.next('Profile');
-  assert.equal(p.row('Profile').value, 'Choose in game', 'offered after the profiles');
+  assert.equal(p.row('Profile').value, 'Choose in game');
   p.next('Profile');
   assert.equal(p.row('Profile').value, 'Nephalem');
   p.click(p.doc.getElementById('playBtn'));
@@ -54,22 +54,29 @@ test('Player 1 plays the profile chosen on the main screen, from the chosen buil
   assert.equal(p.row('Profile').value, 'Nephalem');
 });
 
-test('Choose in game is always offered and launches without a profile', async () => {
-  const p = tauriPage({ saved: { res: -1, display: -1, build: 'base' }, responses: profileHost().responses });
+test('Choose in game persists across builds and also works without existing heroes', async () => {
+  const p = tauriPage({ responses: profileHost({ base: [ME], 'update-extras': [] }).responses,
+    saved: { build: 'base' } });
   await tick();
-  assert.equal(p.row('Profile').value, 'Nephalem', 'nothing chosen yet: the first profile');
-  p.next('Profile'); p.next('Profile');
+  p.next('Profile');
+  p.next('Game Version');
+  await tick();
   assert.equal(p.row('Profile').value, 'Choose in game');
   p.click(p.doc.getElementById('playBtn'));
   await tick();
   assert.equal(p.calls.find(c => c.command === 'launch_game').args.settings.profile, 'ingame');
-  // Kept across a change of Game Version, and with no profiles at all.
-  p.next('Game Version');
-  await tick();
-  assert.equal(p.row('Profile').value, 'Choose in game');
+});
+
+test('Empty folders use the stock player and a numbered LAN instance bypasses the picker', async () => {
   const empty = tauriPage({ responses: profileHost({ base: [], 'update-extras': [] }).responses });
   await tick();
-  assert.equal(empty.row('Profile').value, 'Choose in game');
+  assert.equal(empty.row('Profile').value, 'User');
+  empty.click(empty.doc.getElementById('playBtn'));
+  await tick();
+  assert.equal(empty.calls.find(c => c.command === 'launch_game').args.settings.profile, '');
+  const lan = tauriPage({ caps: { localProfiles: false } });
+  await tick();
+  assert.ok(!lan.calls.some(c => c.command === 'list_profiles'));
 });
 
 test('Profiles are made, renamed and deleted in the Profiles view; deleting asks first', async () => {
@@ -119,4 +126,16 @@ test('Profiles are made, renamed and deleted in the Profiles view; deleting asks
 
   click(p.row('‹ Back').row);
   assert.ok(p.row('Profile'), 'back on the main screen');
+});
+
+test('Play waits for the saved owner instead of launching as the default user', async () => {
+  let resolve;
+  const users = new Promise(done => { resolve = done; });
+  const p = tauriPage({ settings: { profile: FRIEND.xuid }, responses: { list_profiles: () => users } });
+  p.click(p.doc.getElementById('playBtn'));
+  await tick();
+  assert.ok(!p.calls.some(c => c.command === 'launch_game'));
+  resolve([ME, FRIEND]);
+  await tick();
+  assert.equal(p.calls.find(c => c.command === 'launch_game').args.settings.profile, FRIEND.xuid);
 });

@@ -80,7 +80,7 @@
   });
 
   onMount(() => {
-    if (typeof saved?.username === 'string')
+    if (caps.localProfiles)
       ctx.profiles = createProfiles(ctx, text => profilePrompt.ask(text, 'profileKeep'));
     panel.showBuilds(caps.builds);
     if (!caps.builds.length) {
@@ -123,13 +123,14 @@
     window.setTimeout(() => flash = false, 220);
     launching = true;
     try {
+      await ctx.profiles?.ready();
       const options = buildLaunchConfig(choices, rules, main.eff);
       settings.uiState = uiState(choices, rules);
       if (ctx.profiles) {
         const profile = String(main.eff('profile') ?? '');
         if (profile !== (settings.profile ?? '')) {
           settings.profile = profile;
-          host.invoke('save_settings', { settings }).catch(error => ctx.showStatus(ctx.describe(error)));
+          await host.invoke('save_settings', { settings });
         }
       }
       if (!await prepareSaves(options.build)) { status = ''; return; }

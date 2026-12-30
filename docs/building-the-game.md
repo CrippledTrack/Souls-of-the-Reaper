@@ -260,6 +260,36 @@ Shadow is available for Normal and Extras. The
 [renderer notes](../experiments/gpu-layer/RENDERING.md) also describe the
 legacy implementation and its older option names.
 
+#### Local profiles
+
+Rebuild the game and its runtime with [the local profile patch](../patches/rexglue-016/user-profiles.patch)
+before choosing a profile. Older runtimes ignore the selection and use their
+default identity. The launcher lists profiles from the selected save root.
+Use **Manage Profiles** to create or rename a player, then choose **Profile**
+before pressing Play. Select **Choose in game** to prompt Player 1 at startup.
+The first active controller takes Player 1.
+
+At the main menu, press **A** on another controller to join as Player 2, 3 or 4.
+Use the D-pad and **A** to choose an unused profile or **+ New profile**.
+You can also use the arrow keys and Enter. Each player loads and saves their
+own heroes and title settings. Signed-in profiles stay assigned until you
+exit the game. Restart to change assignments.
+
+Names are UTF-8 labels of up to 15 bytes in `profiles/<XUID>.name`.
+The 16-digit XUID identifies the save folder. Renaming keeps the same XUID.
+Existing unnamed save folders acquire labels when listed. No saves are moved.
+The runtime prefers `394F07D4/profile/<XUID>` for title settings and continues
+using existing stock `User` or numbered `UserN` directories when appropriate.
+
+Direct launches can supply `SOTR_PROFILE` (the existing 16-digit hex XUID)
+and `SOTR_USERNAME` (display name). The launcher resolves these together.
+Use `SOTR_PROFILE=ingame` to open the picker at startup instead.
+Starting the launcher with a numbered `SOTR_SYSTEMLINK_INSTANCE` bypasses the
+local selector and keeps that instance's original save identity.
+
+On Linux, `python3 tests/test_local_profiles.py` exercises the built SDK with
+temporary save containers. It also checks title settings when the disc executable is available.
+
 #### System Link with RexGlue 0.16.0
 
 Use the same game revision on both computers. Linux ARM64 and x86-64 have

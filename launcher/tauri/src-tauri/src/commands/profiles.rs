@@ -1,5 +1,4 @@
-//! Local profiles of a build's save folder (game/profiles.rs). Player 1 plays
-//! the profile chosen here; players who join pick theirs in game.
+//! Local profiles for a save folder. Player 1 can also choose at startup.
 
 use crate::game::{self, Build, Profile, Settings};
 use crate::host::Host;

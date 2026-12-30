@@ -51,6 +51,7 @@ export interface Caps {
   /** Outside a source checkout: builds come from `stable`, or from Development,
    * the launcher's own commit (`version`). */
   standalone?: boolean;
+  localProfiles?: boolean;
 }
 
 /** launcher.json, injected as window.LAUNCHER_SETTINGS (Rust: game::Settings). */
@@ -64,7 +65,7 @@ export interface Settings {
   userDataRootUpdateDevelopment?: string;
   /** The player name from before profiles; names the oldest save's profile. */
   username?: string;
-  /** Player 1's profile (an XUID), or 'ingame': chosen in game. */
+  /** Player 1's profile (an XUID), 'ingame' for the picker, or empty for the default user. */
   profile?: string;
   vulkanDevice: number;
   videoDriver?: string;
@@ -243,6 +244,7 @@ export interface Profile {
 /** profiles.js */
 export interface ProfilesView {
   follow(buildId: string | null): void;
+  ready(): Promise<void>;
   list(): Profile[];
   note(): string;
   save(id: string, name: string): Promise<void>;

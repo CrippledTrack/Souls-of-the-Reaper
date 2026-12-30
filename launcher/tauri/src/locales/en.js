@@ -31,7 +31,7 @@ export default {
   "menu.mouse": "Mouse",
   "menu.play": "Play",
   "menu.profile": "Profile",
-  "menu.profile.tip": "Who Player 1 is: each profile has its own heroes and its own name in game and in System Link. Players who join pick theirs in game.",
+  "menu.profile.tip": "Select Player 1 here or choose a profile at startup. Each local player joins with a separate profile and heroes.",
   "menu.profile.inGame": "Choose in game",
   "menu.manageProfiles": "Manage Profiles",
   "menu.remap.tip": "Preview only. To change bindings, press F4 in the game.",

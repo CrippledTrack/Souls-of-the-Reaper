@@ -76,6 +76,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let stable_016 = env!("SOTR_STABLE_016") == "1";
     let development = fetched.as_ref().is_some_and(|f| f.development.is_some());
     let caps = Caps {
+        local_profiles: game::system_link_instance().is_none(),
         platform: platform.name(),
         backends: match platform {
             Platform::Windows => &["d3d12", "vulkan"],
