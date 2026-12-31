@@ -20,6 +20,7 @@
   let both = $state(true);
   let extras = $state(true);
   let shadow = $state(false);
+  let regenerate = $state(false);
   const useShadow = $derived(extras && shadow);
   const titles = $derived(update && both ? ['base', 'update'] : [update ? 'update' : 'base']);
   const summary = $derived(titles.length === 2 ? (extras ? 'build.summary.both' : 'build.summary.bothPlain')
@@ -177,6 +178,7 @@
     const request: BuildRequest = {
       iso: settings.buildIso, titleUpdate: settings.buildTitleUpdate, cmake: settings.buildCmake,
       ...(useShadow ? { shadow: true } : {}),
+      ...(regenerate ? { regenerate: true } : {}),
       variants: titles.map(title => extras ? title : title + '-plain'),
       downloadSdk: false, downloadSources: false, channel,
     };
@@ -261,6 +263,7 @@
     <label><input id="optExtras" type="checkbox" bind:checked={extras} disabled={!!job}><span>{t('build.option.extras')}</span></label>
     <label><input id="optShadow" type="checkbox" checked={useShadow} disabled={!extras || !!job}
         onchange={e => shadow = e.currentTarget.checked}><span>{t('build.option.shadow')}</span></label>
+    <label><input id="optRegenerate" type="checkbox" bind:checked={regenerate} disabled={!!job}><span>{t('build.option.regenerate')}</span></label>
     <p id="buildSummary">{[t(summary), useShadow ? t('build.summary.shadow') : '', update ? t('build.summary.overlay') : '',
       !caps.standalone ? '' : channel === 'development' ? t('build.summary.development', { commit: caps.version?.label ?? '' })
         : caps.stable ? t('build.summary.stable', { tag: caps.stable.tag }) : ''].filter(Boolean).join(' ')}</p>
@@ -317,6 +320,6 @@
     <button id="recheckTools" disabled={!!job} onclick={checkTools}>{t('build.checkTools')}</button>
     <button id="closeBuild" disabled={busy} onclick={close}>{t('common.close')}</button>
     <button id="cancelBuild" hidden={!busy || job !== 'build'} onclick={cancel}>{t('build.cancel')}</button>
-    <button id="startBuild" hidden={busy} disabled={!!job} onclick={start}>{t('build.start')}</button>
+    <button id="startBuild" hidden={busy} disabled={!!job} onclick={start}>{t(caps.builds?.length ? 'build.rebuild' : 'build.start')}</button>
   </div>
 </div>

@@ -6,6 +6,7 @@ import os
 import pathlib
 import subprocess
 
+import d3_glyphs
 from title_updates import DISC_SHA256, USA_UPDATE_SHA256, update_layout
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -100,6 +101,8 @@ def main():
     parser.add_argument("--game-dir", type=pathlib.Path, default=ROOT / "game")
     parser.add_argument("--state-dir", type=pathlib.Path,
                         help="Override the user data directory (the update build uses a separate default)")
+    parser.add_argument("--button-glyphs", choices=sorted(["xbox", *d3_glyphs.STYLES]),
+                        help="Overlay button icons via .spg texture patching (ps4, ps3, xb1, or xbox)")
     args, extra = parser.parse_known_args()
     removed = {"--legacy-sdk", "--probe", "--render-smoke", "--profile", "--player-profile",
                "--username", "--import-ps3-save"}
@@ -165,8 +168,15 @@ def main():
         args.state_dir.mkdir(parents=True, exist_ok=True)
     except OSError as error:
         parser.exit(1, f"Cannot create user data directory: {error}\n")
+    env = os.environ.copy()
+    if args.button_glyphs and args.button_glyphs != "xbox":
+        try:
+            glyph_paths = d3_glyphs.build(game, args.state_dir / "glyphs", style=args.button_glyphs)
+            env["SOTR_GLYPH_ATLAS"] = ";".join(str(p) for p in glyph_paths)
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Cannot prepare {args.button_glyphs} button glyphs: {error}\n")
     try:
-        raise SystemExit(subprocess.run(command, cwd=ROOT).returncode)
+        raise SystemExit(subprocess.run(command, cwd=ROOT, env=env).returncode)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except OSError as error:

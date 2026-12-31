@@ -109,3 +109,41 @@ test('The settings list shows each shared executable path once', () => {
   doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(doc.querySelector('.tip.visible'), null);
 });
+
+test('Launch settings panel tabs organize Paths, System, Advanced, and Builds, and save logLevel/extraArgs', async () => {
+  const { doc, click, calls } = tauriPage({ settings: { logLevel: 'warn', extraArgs: '--audio.mute=true' } });
+  click(doc.getElementById('setupBtn'));
+  assert.equal(doc.getElementById('pane-paths').hidden, false);
+  assert.equal(doc.getElementById('pane-advanced').hidden, true);
+  click(doc.getElementById('tab-advanced'));
+  assert.equal(doc.getElementById('pane-paths').hidden, true);
+  assert.equal(doc.getElementById('pane-advanced').hidden, false);
+  assert.equal(doc.getElementById('logLevel').value, 'warn');
+  assert.equal(doc.getElementById('extraArgs').value, '--audio.mute=true');
+  click(doc.querySelector('[data-log-level="debug"]'));
+  doc.getElementById('extraArgs').value = ' --shadow.shader_workers=4 ';
+  click(doc.getElementById('saveSetup'));
+  await tick();
+  const saved = calls.find(c => c.command === 'save_settings').args.settings;
+  assert.equal(saved.logLevel, 'debug');
+  assert.equal(saved.extraArgs, '--shadow.shader_workers=4');
+});
+
+test('Advanced plaque sub-page cycles Log Level and opens the Advanced settings tab', async () => {
+  const { doc, row, next, click, calls } = tauriPage({ settings: { extraArgs: '--audio.mute=true' } });
+  click(row('Advanced ›').row);
+  assert.equal(row('Log Level').value, 'Default');
+  assert.equal(row('Launch Flags ›').value, '--audio.mute=true');
+  next('Log Level');
+  assert.equal(row('Log Level').value, 'Off');
+  next('Log Level');
+  assert.equal(row('Log Level').value, 'Error');
+  click(row('Launch Flags ›').row);
+  assert.equal(doc.getElementById('setup').hidden, false);
+  assert.equal(doc.getElementById('pane-advanced').hidden, false);
+  assert.equal(doc.getElementById('logLevel').value, 'error');
+  click(doc.getElementById('cancelSetup'));
+  click(doc.getElementById('playBtn'));
+  await tick();
+  assert.equal(calls.find(c => c.command === 'launch_game').args.settings.logLevel, 'error');
+});

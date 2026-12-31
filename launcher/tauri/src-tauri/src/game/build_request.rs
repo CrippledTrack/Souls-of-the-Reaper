@@ -18,6 +18,8 @@ pub struct BuildRequest {
     pub variants: Vec<String>,
     #[serde(default)]
     pub shadow: bool,
+    #[serde(default)]
+    pub regenerate: bool,
     pub cmake: String,
     /// Approval for the pinned SDK and, for Shadow builds, XenosRecomp.
     #[serde(default)]
@@ -82,6 +84,9 @@ pub fn build_client_arguments(
         args.extend(["--native-variants".into(), "--shared-guest".into()]);
     }
     args.push(format!("--variants={}", request.variants.join(",")));
+    if request.regenerate {
+        args.push("--regenerate".into());
+    }
     if !request.download_sdk {
         args.push("--no-sdk-download".into());
     }
@@ -115,6 +120,19 @@ mod tests {
                 "--no-sdk-download",
             ]
         );
+        let mut approved = request(&["base"]);
+        approved.download_sdk = true;
+        approved.regenerate = true;
+        let args = build_client_arguments(
+            Platform::Linux,
+            Path::new("/repo"),
+            &approved,
+            Path::new("/g/base"),
+            Path::new("/g/base"),
+        )
+        .unwrap();
+        assert!(args.contains(&"--regenerate".to_string()));
+        assert!(!args.contains(&"--no-sdk-download".to_string()));
         let mut approved = request(&["base"]);
         approved.download_sdk = true;
         let args = build_client_arguments(

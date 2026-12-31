@@ -52,11 +52,11 @@
     },
   };
   let aspectDialog: AspectDialog;
-  const main = createMainView(ctx, () => aspectDialog.open());
   let savePrompt: Prompt;
   let profilePrompt: Prompt;
   let panel: SettingsPanel;
   let build: BuildPanel;
+  const main = createMainView(ctx, () => aspectDialog.open(), tab => panel.openTab(tab));
   let busy = $state(false);
   let setupOpen = $state(false);
   let buildOpen = $state(false);
@@ -71,10 +71,18 @@
     else if (profilePromptOpen) profilePrompt.cancel();
     else if (buildOpen) build.close();
     else if (setupOpen) panel.hide();
+    else if (main.hasPage(choices.view)) { choices.view = 'main'; ctx.render(); }
   }
 
   function snapshot() {
-    return { name: choices.view, canPlay: !!caps.builds.length, rows: choices.view === 'main' ? main.rows() : [], play: t('menu.play') };
+    const isRowView = choices.view === 'main' || main.hasPage(choices.view);
+    return {
+      name: choices.view,
+      pageTitle: main.pageTitle(choices.view),
+      canPlay: !!caps.builds.length,
+      rows: isRowView ? main.rows(choices.view) : [],
+      play: t('menu.play'),
+    };
   }
   let view = $state.raw(snapshot());
 
@@ -86,7 +94,7 @@
 
   onMount(() => {
     if (caps.localProfiles)
-      ctx.profiles = createProfiles(ctx, text => profilePrompt.ask(text, 'profileKeep'));
+      ctx.profiles = createProfiles(ctx, async text => (await profilePrompt.ask(text, 'profileKeep')) === true);
     panel.showBuilds(caps.builds);
     if (!caps.builds.length) {
       status = t(caps.canBuild ? 'status.noBuild.canBuild' : 'status.noBuild');
@@ -99,8 +107,15 @@
     if (!selected?.development) return true;
     const offer = await host.invoke('development_saves', { settings, build: selected.id });
     if (!offer) return true;
-    const copy = await savePrompt.ask(t('saves.question', offer), 'saveCopy');
-    if (copy === null) return false;
+    const choice = await savePrompt.ask(t('saves.question', offer), 'saveCopy');
+    if (choice === null) return false;
+    if (choice === 'normal') {
+      const key = selected.update ? 'userDataRootUpdateDevelopment' : 'userDataRootDevelopment';
+      settings[key] = offer.from;
+      await host.invoke('save_settings', { settings });
+      return true;
+    }
+    const copy = choice === 'copy';
     status = t(copy ? 'status.copyingSaves' : 'status.startingFresh');
     await host.invoke('prepare_saves', { settings, build: selected.id, copy });
     return true;
@@ -115,7 +130,7 @@
 
   function cycle(key: string, direction: number) {
     active = key;
-    main.cycle(key, direction);
+    main.cycle(key, direction, choices.view);
   }
 
   function windowAction(action: string) {
@@ -155,8 +170,9 @@
   <Prompt id="savePrompt" title={t('saves.title')} bind:this={savePrompt} bind:opened={savePromptOpen}>
     {#snippet children(answer)}
       <button id="saveCancel" onclick={() => answer(null)}>{t('common.cancel')}</button>
-      <button id="saveFresh" onclick={() => answer(false)}>{t('saves.fresh')}</button>
-      <button id="saveCopy" onclick={() => answer(true)}>{t('saves.copy')}</button>
+      <button id="saveFresh" onclick={() => answer('fresh')}>{t('saves.fresh')}</button>
+      <button id="saveNormal" onclick={() => answer('normal')}>{t('saves.useNormal')}</button>
+      <button id="saveCopy" onclick={() => answer('copy')}>{t('saves.copy')}</button>
     {/snippet}
   </Prompt>
   <Prompt id="profilePrompt" title={t('profiles.deleteTitle')} bind:this={profilePrompt} bind:opened={profilePromptOpen}>
@@ -166,6 +182,10 @@
     {/snippet}
   </Prompt>
   <div class="winctl">
+    <button id="buildBtn" hidden={!caps.canBuild} disabled={setupOpen || promptOpen} onclick={() => buildOpen ? build.close() : build.openBuild()} class="wbtn" type="button"
+      aria-label={t('build.rebuild.title')} title={t('build.rebuild.title')}>
+      <span class="wico wico-gear">↻</span>
+    </button>
     <button id="setupBtn" disabled={buildOpen || promptOpen} onclick={() => panel.toggle()} class="wbtn" type="button"
       aria-label={t('settings.title')} title={t('settings.title')}>
       <span class="wico wico-gear">⚙</span>
@@ -184,12 +204,22 @@
     </div>
     <div class="midwrap">
       <div class="plaque" id="menu" bind:this={menu} {@attach menuHints}>
-        {#if view.name === 'main'}
+        {#if view.name === 'main' || main.hasPage(view.name)}
+          {#if view.name !== 'main'}
+            <div class="opt-row back" role="button" tabindex="0"
+              onclick={() => { choices.view = 'main'; ctx.render(); }}
+              onkeydown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choices.view = 'main'; ctx.render(); } }}>
+              <span class="frame-band"></span>
+              <span class="opt-label">{t('remap.back')}</span>
+            </div>
+            <div class="subhead">{view.pageTitle}</div>
+          {/if}
           {#each view.rows as row (row.key)}
             <MenuRow label={row.label} rowKey={row.key} value={row.value} tip={row.tip}
-              nav={!!row.nav} active={active === row.key} focus={() => active = row.key}
-              cycle={row.nav ? undefined : dir => cycle(row.key, dir)} activate={() => {
-                if (row.nav) { active = row.key; choices.view = row.nav; ctx.render(); }
+              nav={!!row.nav || !!row.action} active={active === row.key} focus={() => active = row.key}
+              cycle={row.nav || row.action ? undefined : dir => cycle(row.key, dir)} activate={() => {
+                if (row.action) row.action();
+                else if (row.nav) { active = row.key; choices.view = row.nav; ctx.render(); }
                 else if (row.key === 'shadowAspect' && choices.shadowAspect === 'custom') aspectDialog.open();
                 else cycle(row.key, 1);
               }} />

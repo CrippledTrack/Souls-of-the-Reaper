@@ -69,6 +69,8 @@ export interface Settings {
   profile?: string;
   vulkanDevice: number;
   videoDriver?: string;
+  logLevel?: string;
+  extraArgs?: string;
   buildIso?: string;
   buildTitleUpdate?: string;
   buildCmake?: string;
@@ -120,11 +122,13 @@ export interface UiState {
 
 export type SavedState = Partial<UiState> & { username?: string };
 
+export type SettingsTab = 'paths' | 'system' | 'advanced' | 'builds';
+
 /** The live menu state. */
 export interface MenuState extends UiState {
   /** Player 1's profile (an XUID), from settings.profile. */
   profile: string;
-  view: 'main' | 'remap' | 'profiles';
+  view: 'main' | 'remap' | 'profiles' | 'advanced';
   binds: Record<string, string>;
 }
 
@@ -187,6 +191,7 @@ export interface BuildRequest {
   cmake: string;
   variants: string[];
   shadow?: boolean;
+  regenerate?: boolean;
   downloadSdk: boolean;
   downloadSources: boolean;
   /** Standalone launchers: "stable" or "development". */

@@ -41,6 +41,58 @@ pub struct GameOptions {
     /// Linux display server, filled from the saved settings (the page does not send it).
     #[serde(default)]
     pub video_driver: String,
+    /// Optional SDK log level override (`--log.level`).
+    #[serde(default)]
+    pub log_level: String,
+    /// Optional extra CLI flags appended at the end of the launch command.
+    #[serde(default)]
+    pub extra_args: String,
+}
+
+/// Splits user-supplied CLI arguments on whitespace while respecting single and
+/// double quotes (and `\"` inside double quotes). No shell is ever invoked.
+pub fn parse_extra_args(input: &str) -> Result<Vec<String>, Message> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if q == '"' && c == '\\' && matches!(chars.peek(), Some('"' | '\\')) {
+                    current.push(chars.next().unwrap());
+                } else if c == q {
+                    quote = None;
+                } else {
+                    current.push(c);
+                }
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    in_token = true;
+                }
+                c if c.is_whitespace() => {
+                    if in_token {
+                        out.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                _ => {
+                    current.push(c);
+                    in_token = true;
+                }
+            },
+        }
+    }
+    if quote.is_some() {
+        return Err(msg!("err.option.extraArgs"));
+    }
+    if in_token {
+        out.push(current);
+    }
+    Ok(out)
 }
 
 impl GameOptions {
@@ -220,6 +272,16 @@ pub fn launch_arguments(
     if let Some(value) = fullscreen {
         args.push(format!("--ui.fullscreen={value}"));
     }
+    match options.log_level.as_str() {
+        "" => {}
+        level @ ("off" | "error" | "warn" | "info" | "debug" | "trace") => {
+            args.push(format!("--log.level={level}"));
+        }
+        _ => return Err(msg!("err.option.logLevel")),
+    }
+    if !options.extra_args.trim().is_empty() {
+        args.extend(parse_extra_args(&options.extra_args)?);
+    }
     Ok(args)
 }
 
@@ -228,6 +290,35 @@ mod tests {
     use super::*;
     use crate::game::test_support::*;
     use std::fs;
+
+    #[test]
+    fn advanced_log_level_and_extra_args_are_validated_and_appended() {
+        let dir = Path::new("/game");
+        let mut o = options();
+        o.log_level = "debug".into();
+        o.extra_args = r#"--audio.mute=true --shadow.compare_dir="C:\My Captures\shot 1" '--flag=a b'"#.into();
+        let args = launch_arguments(Platform::Linux, &build(false, false), dir, dir, &o, -1).unwrap();
+        assert!(args.contains(&"--log.level=debug".to_string()));
+        assert_eq!(
+            &args[args.len() - 3..],
+            &[
+                "--audio.mute=true",
+                r"--shadow.compare_dir=C:\My Captures\shot 1",
+                "--flag=a b",
+            ]
+        );
+        o.log_level = "verbose".into();
+        assert_eq!(
+            launch_arguments(Platform::Linux, &build(false, false), dir, dir, &o, -1).unwrap_err().key,
+            "err.option.logLevel"
+        );
+        o.log_level.clear();
+        o.extra_args = "--broken \"unclosed".into();
+        assert_eq!(
+            launch_arguments(Platform::Linux, &build(false, false), dir, dir, &o, -1).unwrap_err().key,
+            "err.option.extraArgs"
+        );
+    }
 
     #[test]
     fn overlay_and_extras_use_sdk_settings() {

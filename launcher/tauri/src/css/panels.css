@@ -15,13 +15,19 @@
 .panel input[type=hidden]{display:none}
 .panel .field{display:block;margin:9px 0;color:var(--bone-dim)}
 .panel .field[hidden]{display:none}
+.panel .tabs{display:flex;margin:0 -16px 10px;padding:0 16px;border-bottom:1px solid var(--brass-lo);gap:2px}
+.panel .tabs button{flex:1;padding:6px 4px;background:rgba(24,19,16,.75);border:1px solid rgba(122,106,76,.3);border-bottom:0;
+  color:var(--bone-dim);font:400 10.5px/1.2 var(--disp);letter-spacing:.06em;text-transform:uppercase}
+.panel .tabs button[aria-selected="true"]{background:rgba(110,30,20,.85);border-color:rgba(158,43,28,.75);color:#f0e4ca}
+.panel .tab-pane[hidden]{display:none}
+.panel .help-note{margin:4px 0 0;color:var(--muted);font:10px/1.4 var(--data)}
 .panel .seg{display:flex;margin-top:4px}
 .panel .seg button{flex:1;padding:6px 0;background:rgba(39,33,28,.8);border:1px solid rgba(122,106,76,.45);color:var(--bone-dim)}
 .panel .seg button+button{border-left:0}
 .panel .seg button.on{background:rgba(110,30,20,.85);border-color:rgba(158,43,28,.7);color:#e9dcbf}
 .panel input::placeholder{color:var(--muted)}
 .panel pre{margin:4px 0 0;white-space:pre-wrap;word-break:break-all;color:var(--muted);font:10px/1.4 var(--data)}
-.panel .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+.panel .acts{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
 #setup>.acts,#buildPanel>.acts{position:sticky;bottom:-14px;background:#0b0907;border-top:1px solid var(--brass-lo);
   margin:12px -16px -14px;padding:10px 16px 14px}
 .panel button{padding:6px 14px;background:rgba(46,30,24,.9);color:#e9dcbf;border:1px solid rgba(158,43,28,.55);

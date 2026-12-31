@@ -4,6 +4,7 @@
 // untiles the base level, applies the endian swap and keeps compressed formats as BC blocks.
 // Each distinct texture gets an id once; the renderer uploads it and indexes it bindlessly.
 #include "shadow_textures.h"
+#include "glyph_atlas.h"
 
 #include "stock/settings.h"
 
@@ -127,6 +128,21 @@ struct FormatInfo {
   uint32_t block;           // block width and height in texels (1 or 4)
   uint32_t bytes_per_block;
 };
+
+uint32_t VkFormatFor(TextureFormat format) {
+  switch (format) {
+    case TextureFormat::kRGBA8: return 37;   // VK_FORMAT_R8G8B8A8_UNORM
+    case TextureFormat::kBC1: return 131;    // VK_FORMAT_BC1_RGB_UNORM_BLOCK
+    case TextureFormat::kBC2: return 135;    // VK_FORMAT_BC2_UNORM_BLOCK
+    case TextureFormat::kBC3: return 137;    // VK_FORMAT_BC3_UNORM_BLOCK
+    case TextureFormat::kBC4: return 139;    // VK_FORMAT_BC4_UNORM_BLOCK
+    case TextureFormat::kBC5: return 141;    // VK_FORMAT_BC5_UNORM_BLOCK
+    case TextureFormat::kR5G6B5: return 16;  // VK_FORMAT_R5G6B5_UNORM_PACK16
+    case TextureFormat::kA1RGB5: return 22;  // VK_FORMAT_A1R5G5B5_UNORM_PACK16
+    case TextureFormat::kRGBA4: return 12;   // VK_FORMAT_R4G4B4A4_UNORM_PACK16
+    default: return 0;
+  }
+}
 
 bool Lookup(uint32_t xenos_format, FormatInfo *info) {
   switch (xenos_format) {
@@ -423,6 +439,16 @@ uint16_t TextureCache::FindOrDecode(const uint8_t *base, const uint32_t fetch[6]
         }
     }
     upload.levels = level + 1;
+  }
+  if (!volume && !cube) {
+    const uint32_t vk_fmt = VkFormatFor(upload.format);
+    const size_t guest_base_bytes =
+        tiled ? ((size_t((blocks_w + 31) & ~31u) * ((blocks_h + 31) & ~31u) * bpb + 4095) & ~size_t(4095))
+              : size_t(blocks_w) * blocks_h * bpb;
+    if (vk_fmt && d3::glyphs::PatchLinear(width, height, vk_fmt, source, guest_base_bytes,
+                                          upload.level_offsets, upload.data, upload.levels)) {
+      REXLOG_INFO("shadow_renderer: patched glyph atlas {}x{} (id {})", width, height, upload.id);
+    }
   }
   if (volume)
     REXLOG_INFO("shadow_renderer: 3D texture {}x{}x{} format {} {} id {}", width, height, depth,

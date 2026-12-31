@@ -1,13 +1,17 @@
 <script lang="ts">
+  import { LOG_LEVELS } from '../js/menu.js';
   import { uiState } from '../js/state.js';
-  import type { Build, Context } from '../js/types';
+  import type { Build, Context, SettingsTab } from '../js/types';
 
   let { ctx, openBuild, opened = $bindable(false) }: { ctx: Context; opened: boolean; openBuild: () => void } = $props();
   let panel: HTMLElement;
+  let tab = $state<SettingsTab>('paths');
   let driver = $state('');
+  let logLevel = $state('');
   let builds = $state.raw<Build[]>([]);
+  const tabs: SettingsTab[] = ['paths', 'system', 'advanced', 'builds'];
   const folders = ['gameDir', 'userDataRoot', 'userDataRootUpdate', 'userDataRootDevelopment', 'userDataRootUpdateDevelopment'];
-  const fields = [...folders, 'vulkanDevice'];
+  const fields = [...folders, 'vulkanDevice', 'extraArgs'];
   const field = (id: string) => panel.querySelector<HTMLInputElement>('#' + id)!;
 
   // One native executable can serve both releases, with and without Extras.
@@ -25,6 +29,22 @@
     return Array.from(files, ([path, labels]) => labels.join(' / ') + ': ' + path).join('\n');
   }
 
+  function populate() {
+    const basic = ctx.rules.curBuild()?.basic;
+    for (const key of fields) {
+      const input = field(key);
+      const value = ctx.settings[key] ?? '';
+      input.value = key === 'vulkanDevice' && Number(value) < 0 ? '' : String(value);
+      if (key.startsWith('userDataRoot') || key === 'gameDir') {
+        const fallback = ctx.caps.defaults[key] ?? '';
+        input.placeholder = basic && key.startsWith('userDataRoot')
+          ? fallback.replace(/-normal-016$/, '-basic-016') : fallback;
+      }
+    }
+    driver = ctx.settings.videoDriver ?? '';
+    logLevel = ctx.settings.logLevel ?? '';
+  }
+
   export function showBuilds(found: Build[]) {
     builds = ctx.caps.builds = found;
     ctx.render();
@@ -32,24 +52,20 @@
 
   export function hide() { opened = false; }
 
-  export function toggle() {
-    if (opened) return hide();
-    const basic = ctx.rules.curBuild()?.basic;
-    for (const key of fields) {
-      const input = field(key);
-      const value = ctx.settings[key] ?? '';
-      input.value = key === 'vulkanDevice' && Number(value) < 0 ? '' : String(value);
-      const fallback = ctx.caps.defaults[key] ?? '';
-      input.placeholder = basic && key.startsWith('userDataRoot')
-        ? fallback.replace(/-normal-016$/, '-basic-016') : fallback;
-    }
-    driver = ctx.settings.videoDriver ?? '';
+  export function openTab(name: SettingsTab = 'paths') {
+    if (!opened) populate();
+    tab = name;
     opened = true;
     queueMicrotask(() => { if (panel) panel.scrollTop = 0; });
   }
 
+  export function toggle() {
+    if (opened) return hide();
+    openTab('paths');
+  }
+
   async function save() {
-    const settings = { ...ctx.settings, videoDriver: driver, uiState: uiState(ctx.state, ctx.rules) };
+    const settings = { ...ctx.settings, videoDriver: driver, logLevel, uiState: uiState(ctx.state, ctx.rules) };
     for (const key of fields) {
       const value = field(key).value.trim();
       if (key === 'vulkanDevice') {
@@ -58,7 +74,8 @@
         } else {
           const n = Number(value);
           if (!Number.isInteger(n) || n < 0 || n > 32) {
-            field(key).focus();
+            tab = 'system';
+            queueMicrotask(() => field(key).focus());
             return;
           }
           settings[key] = n;
@@ -77,34 +94,76 @@
     } catch (error) { ctx.showStatus(ctx.describe(error)); }
   }
   const t = $derived(ctx.t);
+  const levelLabel = (level: string) => level === '' ? t('value.default')
+    : level === 'off' ? t('value.off')
+    : level[0].toUpperCase() + level.slice(1);
 </script>
 
 <div id="setup" class="panel" bind:this={panel} hidden={!opened} aria-label={t('settings.title')}>
   <h2>{t('settings.title')}</h2>
-  <label><span>{t('settings.gameDir')}</span><input id="gameDir" type="text" spellcheck="false"></label>
-  <label><span>{t('settings.saveDir')}</span><input id="userDataRoot" type="text" spellcheck="false"></label>
-  <label><span>{t('settings.updateSaveDir')}</span><input id="userDataRootUpdate" type="text" spellcheck="false"></label>
-  <label id="deviceLabel" hidden={!ctx.caps.backends?.includes('vulkan')}><span>{t('settings.vulkanDevice')}</span><input id="vulkanDevice" type="number" min="0" max="32"></label>
-  <div id="videoLabel" hidden={ctx.caps.platform !== 'linux'} class="field">
-    <span>{t('settings.displayServer')}</span>
-    <input id="videoDriver" type="hidden" value={driver}>
-    <span class="seg" role="radiogroup" aria-label={t('settings.displayServer')}>
-      {#each ['', 'wayland', 'x11'] as option}
-        <button type="button" role="radio" aria-checked={driver === option}
-          class={{ on: driver === option }} onclick={() => driver = option} data-video={option}>
-          {option === 'wayland' ? 'Wayland' : option === 'x11' ? 'X11' : t('value.auto')}
-        </button>
-      {/each}
-    </span>
+  <div class="tabs" role="tablist" aria-label={t('settings.title')}>
+    {#each tabs as id}
+      <button type="button" role="tab" id={'tab-' + id} data-tab={id}
+        aria-selected={tab === id} aria-controls={'pane-' + id}
+        onclick={() => tab = id}>
+        {t(`settings.tab.${id}`)}
+      </button>
+    {/each}
   </div>
-  <fieldset id="developmentBox" hidden={!(ctx.caps.standalone && (ctx.caps.canBuildDevelopment || builds.some(b => b.development)))}><legend>{t('settings.development')}</legend>
-    <p>{t('settings.development.note')}</p>
-    <label><span>{t('settings.saveDir.development')}</span><input id="userDataRootDevelopment" type="text" spellcheck="false"></label>
-    <label><span>{t('settings.updateSaveDir.development')}</span><input id="userDataRootUpdateDevelopment" type="text" spellcheck="false"></label>
-  </fieldset>
-  <div class="field"><span>{t('settings.buildsFound')}</span><pre id="buildList">{builds.length ? listBuilds(builds) : ctx.t('settings.buildsFound.none')}</pre></div>
-  <p>{t('settings.help')}</p>
-  <p id="launcherVersion">{ctx.caps.version ? ctx.t('settings.version', { version: ctx.caps.version.label + ' · ReXGlue 0.16.0' }) : ''}</p>
+
+  <div id="pane-paths" class="tab-pane" role="tabpanel" aria-labelledby="tab-paths" hidden={tab !== 'paths'}>
+    <label><span>{t('settings.gameDir')}</span><input id="gameDir" type="text" spellcheck="false"></label>
+    <label><span>{t('settings.saveDir')}</span><input id="userDataRoot" type="text" spellcheck="false"></label>
+    <label><span>{t('settings.updateSaveDir')}</span><input id="userDataRootUpdate" type="text" spellcheck="false"></label>
+    <fieldset id="developmentBox" hidden={!(ctx.caps.standalone && (ctx.caps.canBuildDevelopment || builds.some(b => b.development)))}><legend>{t('settings.development')}</legend>
+      <p>{t('settings.development.note')}</p>
+      <label><span>{t('settings.saveDir.development')}</span><input id="userDataRootDevelopment" type="text" spellcheck="false"></label>
+      <label><span>{t('settings.updateSaveDir.development')}</span><input id="userDataRootUpdateDevelopment" type="text" spellcheck="false"></label>
+    </fieldset>
+    <p>{t('settings.help')}</p>
+  </div>
+
+  <div id="pane-system" class="tab-pane" role="tabpanel" aria-labelledby="tab-system" hidden={tab !== 'system'}>
+    <label id="deviceLabel" hidden={!ctx.caps.backends?.includes('vulkan')}><span>{t('settings.vulkanDevice')}</span><input id="vulkanDevice" type="number" min="0" max="32"></label>
+    <div id="videoLabel" hidden={ctx.caps.platform !== 'linux'} class="field">
+      <span>{t('settings.displayServer')}</span>
+      <input id="videoDriver" type="hidden" value={driver}>
+      <span class="seg" role="radiogroup" aria-label={t('settings.displayServer')}>
+        {#each ['', 'wayland', 'x11'] as option}
+          <button type="button" role="radio" aria-checked={driver === option}
+            class={{ on: driver === option }} onclick={() => driver = option} data-video={option}>
+            {option === 'wayland' ? 'Wayland' : option === 'x11' ? 'X11' : t('value.auto')}
+          </button>
+        {/each}
+      </span>
+    </div>
+  </div>
+
+  <div id="pane-advanced" class="tab-pane" role="tabpanel" aria-labelledby="tab-advanced" hidden={tab !== 'advanced'}>
+    <div id="logLevelLabel" class="field">
+      <span>{t('settings.logLevel')}</span>
+      <input id="logLevel" type="hidden" value={logLevel}>
+      <span class="seg" role="radiogroup" aria-label={t('settings.logLevel')}>
+        {#each LOG_LEVELS as option}
+          <button type="button" role="radio" aria-checked={logLevel === option}
+            class={{ on: logLevel === option }} onclick={() => logLevel = option} data-log-level={option}>
+            {levelLabel(option)}
+          </button>
+        {/each}
+      </span>
+    </div>
+    <label>
+      <span>{t('settings.extraArgs')}</span>
+      <input id="extraArgs" type="text" spellcheck="false">
+    </label>
+    <p class="help-note">{t('settings.extraArgs.help')}</p>
+  </div>
+
+  <div id="pane-builds" class="tab-pane" role="tabpanel" aria-labelledby="tab-builds" hidden={tab !== 'builds'}>
+    <div class="field"><span>{t('settings.buildsFound')}</span><pre id="buildList">{builds.length ? listBuilds(builds) : ctx.t('settings.buildsFound.none')}</pre></div>
+    <p id="launcherVersion">{ctx.caps.version ? ctx.t('settings.version', { version: ctx.caps.version.label + ' · ReXGlue 0.16.0' }) : ''}</p>
+  </div>
+
   <div class="acts">
     <button id="openBuild" type="button" hidden={!ctx.caps.canBuild} onclick={openBuild}>{t('settings.openBuild')}</button>
     <button id="cancelSetup" onclick={hide} type="button">{t('common.cancel')}</button>

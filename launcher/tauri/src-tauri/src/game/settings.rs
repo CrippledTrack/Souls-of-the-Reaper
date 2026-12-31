@@ -27,6 +27,10 @@ pub struct Settings {
     pub vulkan_device: i32,
     /// Linux display server: "" (automatic), "wayland" or "x11".
     pub video_driver: String,
+    /// SDK log level: "" (default), "off", "error", "warn", "info", "debug", "trace".
+    pub log_level: String,
+    /// Extra command-line arguments appended to the game launch command.
+    pub extra_args: String,
     /// Last inputs of the Build panel (scripts/build_client.py).
     pub build_iso: String,
     pub build_title_update: String,
@@ -47,6 +51,8 @@ impl Default for Settings {
             profile: String::new(),
             vulkan_device: -1,
             video_driver: String::new(),
+            log_level: String::new(),
+            extra_args: String::new(),
             build_iso: String::new(),
             build_title_update: String::new(),
             build_cmake: String::new(),

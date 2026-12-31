@@ -34,6 +34,46 @@ fn allow_foreground(pid: u32) {
 #[cfg(not(target_os = "windows"))]
 fn allow_foreground(_pid: u32) {}
 
+/// Generates or reuses cached SPG2 glyph overlays (`scripts/d3_glyphs.py`)
+/// for `style` ("ps4", "ps3", "xb1") when the CPKs and Python are available.
+fn prepare_glyph_atlas(host: &Host, game: &std::path::Path, user: &std::path::Path, style: &str) -> Option<String> {
+    if !game.join("CPKs/Common.cpk").is_file() || !game.join("CPKs/CacheCommon.cpk").is_file() {
+        return None;
+    }
+    let script = host.repo.as_deref()
+        .map(|r| r.join("scripts/d3_glyphs.py"))
+        .filter(|p| p.is_file())?;
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let mut cmd = crate::appimage::command(python);
+    cmd.args([
+        script.as_os_str(),
+        std::ffi::OsStr::new("--game-dir"),
+        game.as_os_str(),
+        std::ffi::OsStr::new("--out-dir"),
+        user.join("glyphs").as_os_str(),
+        std::ffi::OsStr::new("--style"),
+        std::ffi::OsStr::new(style),
+    ])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let paths: Vec<&str> = std::str::from_utf8(&output.stdout)
+        .ok()?
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    (!paths.is_empty()).then(|| paths.join(";"))
+}
+
 /// Validates the selected build and folders, saves the launcher choices and
 /// starts the game. Returns once the game has survived startup briefly, so an
 /// immediate failure is reported here instead of disappearing with the window.
@@ -44,8 +84,14 @@ pub async fn launch_game(
     settings: Settings,
     mut options: GameOptions,
 ) -> Result<(), Message> {
-    // A launch setting (Launch settings panel), not a menu choice.
+    // Launch settings (Settings panel), not menu-only choices.
     options.video_driver = settings.video_driver.trim().to_string();
+    if options.log_level.is_empty() {
+        options.log_level = settings.log_level.trim().to_string();
+    }
+    if options.extra_args.is_empty() {
+        options.extra_args = settings.extra_args.trim().to_string();
+    }
     if matches!(options.backend.as_str(), "shadow" | "compare") && options.shadow_height == 0 {
         options.monitor = window.current_monitor().ok().flatten()
             .or_else(|| window.primary_monitor().ok().flatten())
@@ -70,6 +116,17 @@ pub async fn launch_game(
     game::validate_game_dir(&build, &game)?;
     fs::create_dir_all(&user).map_err(|e| msg!("err.launch.saveFolder", folder = user.display(), detail = e))?;
     let user = game::plain_path(fs::canonicalize(&user).map_err(|e| e.to_string())?);
+    let spg_style = match options.glyphs.as_str() {
+        "playstation" | "ps4" => Some("ps4"),
+        "ps3" => Some("ps3"),
+        "xb1" => Some("xb1"),
+        _ => None,
+    };
+    let glyph_atlas = spg_style.and_then(|style| prepare_glyph_atlas(&host, &game, &user, style));
+    if glyph_atlas.is_some() {
+        // Keep the game on its native Xbox texture slot so the SPG2 overlay patches it cleanly.
+        options.glyphs = "xbox".into();
+    }
     let args = game::launch_arguments(
         host.platform,
         &build,
@@ -80,7 +137,10 @@ pub async fn launch_game(
     )?;
     let executable = options.executable(&build)?;
     let mut command = crate::appimage::command(executable);
-    command.env_remove("SOTR_PROFILE").env_remove("SOTR_USERNAME");
+    command.env_remove("SOTR_PROFILE").env_remove("SOTR_USERNAME").env_remove("SOTR_GLYPH_ATLAS");
+    if let Some(atlas) = glyph_atlas {
+        command.env("SOTR_GLYPH_ATLAS", atlas);
+    }
     if game::system_link_instance().is_none() {
         if settings.profile == "ingame" {
             command.env("SOTR_PROFILE", "ingame");

@@ -22,6 +22,8 @@ pub(crate) fn options() -> GameOptions {
         shadow_min_height: 0,
         monitor: None,
         video_driver: String::new(),
+        log_level: String::new(),
+        extra_args: String::new(),
     }
 }
 
@@ -32,6 +34,7 @@ pub(crate) fn request(variants: &[&str]) -> BuildRequest {
         variants: variants.iter().map(|v| v.to_string()).collect(),
         cmake: String::new(),
         shadow: false,
+        regenerate: false,
         download_sdk: false,
         download_sources: false,
         channel: String::new(),

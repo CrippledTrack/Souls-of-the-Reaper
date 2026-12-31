@@ -6,7 +6,7 @@ import { tick, BUILDS, SHADOW_BUILD, page, tauriPage } from './harness.mjs';
 test('Linux shows Vulkan rows and hides D3D12-only options', () => {
   const { rows } = tauriPage();
   assert.deepEqual(rows().map(r => r.label),
-    ['Game Version', 'Render Path', 'Frame Rate', 'VSync', 'Internal Resolution', 'Display', 'Mouse', 'Profile', 'Manage Profiles', 'Remap Controls ›']);
+    ['Game Version', 'Render Path', 'Frame Rate', 'VSync', 'Internal Resolution', 'Display', 'Mouse', 'Profile', 'Manage Profiles', 'Remap Controls ›', 'Advanced ›']);
   assert.equal(rows()[1].value, 'FBO');
   assert.equal(rows()[2].value, '120 FPS');
   assert.equal(rows()[3].value, 'Auto');

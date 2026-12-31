@@ -1,11 +1,12 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
 
+  type Choice = string | boolean | null;
   let { id, title, opened = $bindable(false), children }: {
-    id: string; title: string; opened?: boolean; children: Snippet<[(value: boolean | null) => void]>;
+    id: string; title: string; opened?: boolean; children: Snippet<[(value: Choice) => void]>;
   } = $props();
   let question = $state('');
-  let resolve: ((choice: boolean | null) => void) | undefined;
+  let resolve: ((choice: Choice) => void) | undefined;
 
   export function ask(text: string, focus: string) {
     if (resolve) {
@@ -16,14 +17,14 @@
     question = text;
     opened = true;
     tick().then(() => document.getElementById(focus)?.focus());
-    return new Promise<boolean | null>(done => resolve = done);
+    return new Promise<Choice>(done => resolve = done);
   }
 
   export function cancel() {
     if (question) answer(null);
   }
 
-  function answer(choice: boolean | null) {
+  function answer(choice: Choice) {
     question = '';
     opened = false;
     resolve?.(choice);

@@ -1,0 +1,388 @@
+diff --git a/src/gpu/xenos/glyph_atlas.h b/src/gpu/xenos/glyph_atlas.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/src/gpu/xenos/glyph_atlas.h
+@@ -0,0 +1,174 @@
++// SPG2 texture cell overlay loader for SOTR_GLYPH_ATLAS=<file>[;<file>...].
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include <rex/logging/log_category.h>
++
++namespace rex::gpu::glyph_atlas {
++
++struct Cell {
++  uint32_t mip = 0;
++  uint32_t x = 0, y = 0, w = 0, h = 0;
++  std::vector<uint8_t> data;
++};
++
++struct Atlas {
++  uint32_t width = 0, height = 0;
++  uint32_t vk_format = 0;
++  uint64_t guest_crc32 = 0;
++  std::vector<Cell> cells;
++  std::string path;
++  mutable bool logged = false;
++};
++
++struct FormatLayout {
++  uint32_t block = 0;
++  uint32_t bytes_per_block = 0;
++};
++
++inline FormatLayout LayoutForVkFormat(uint32_t vk_format) {
++  if (vk_format >= 131 && vk_format <= 146) {
++    const bool half = vk_format <= 134 || (vk_format >= 139 && vk_format <= 140);
++    return {4, half ? 8u : 16u};
++  }
++  if (vk_format >= 12 && vk_format <= 22) {
++    return {1, 2};
++  }
++  if (vk_format >= 37 && vk_format <= 50) {
++    return {1, 4};
++  }
++  return {};
++}
++
++inline size_t CellBytes(uint32_t vk_format, uint32_t w, uint32_t h) {
++  const FormatLayout layout = LayoutForVkFormat(vk_format);
++  if (!layout.block || (w % layout.block) != 0 || (h % layout.block) != 0) {
++    return 0;
++  }
++  return size_t(w / layout.block) * size_t(h / layout.block) * layout.bytes_per_block;
++}
++
++inline uint32_t Crc32(const uint8_t* data, size_t size) {
++  static const std::array<uint32_t, 256> table = [] {
++    std::array<uint32_t, 256> t{};
++    for (uint32_t i = 0; i < 256; ++i) {
++      uint32_t c = i;
++      for (int bit = 0; bit < 8; ++bit) {
++        c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
++      }
++      t[i] = c;
++    }
++    return t;
++  }();
++  uint32_t crc = 0xFFFFFFFFu;
++  for (size_t i = 0; i < size; ++i) {
++    crc = table[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
++  }
++  return crc ^ 0xFFFFFFFFu;
++}
++
++inline bool LoadFile(const std::filesystem::path& path, Atlas& out) {
++  std::ifstream file(path, std::ios::binary);
++  if (!file) {
++    return false;
++  }
++  char magic[4]{};
++  uint32_t head[3]{};
++  uint64_t hash = 0;
++  uint32_t count = 0;
++  file.read(magic, 4);
++  file.read(reinterpret_cast<char*>(head), sizeof(head));
++  file.read(reinterpret_cast<char*>(&hash), sizeof(hash));
++  file.read(reinterpret_cast<char*>(&count), sizeof(count));
++  if (!file || std::memcmp(magic, "SPG2", 4) != 0 || count >= 4096) {
++    return false;
++  }
++  out.width = head[0];
++  out.height = head[1];
++  out.vk_format = head[2];
++  out.guest_crc32 = hash;
++  out.cells.clear();
++  out.cells.reserve(count);
++  for (uint32_t i = 0; i < count; ++i) {
++    uint32_t r[5]{};
++    file.read(reinterpret_cast<char*>(r), sizeof(r));
++    const size_t bytes = file ? CellBytes(out.vk_format, r[3], r[4]) : 0;
++    if (!file || !bytes || r[1] + r[3] > out.width || r[2] + r[4] > out.height) {
++      return false;
++    }
++    Cell c{r[0], r[1], r[2], r[3], r[4], std::vector<uint8_t>(bytes)};
++    file.read(reinterpret_cast<char*>(c.data.data()), static_cast<std::streamsize>(bytes));
++    if (!file) {
++      return false;
++    }
++    out.cells.push_back(std::move(c));
++  }
++  out.path = path.string();
++  return true;
++}
++
++inline const std::vector<Atlas>& LoadedAtlases() {
++  static const std::vector<Atlas> atlases = [] {
++    std::vector<Atlas> list;
++    const char* env = std::getenv("SOTR_GLYPH_ATLAS");
++    std::string_view rest = env ? env : "";
++    while (!rest.empty()) {
++      const size_t cut = rest.find(';');
++      const std::string_view item = rest.substr(0, cut);
++      rest = cut == std::string_view::npos ? std::string_view{} : rest.substr(cut + 1);
++      if (item.empty()) {
++        continue;
++      }
++      Atlas atlas;
++      if (LoadFile(std::filesystem::path(item), atlas)) {
++        REXGPU_INFO("Glyph atlas: loaded {} cells for {}x{} from {}", atlas.cells.size(),
++                    atlas.width, atlas.height, atlas.path);
++        list.push_back(std::move(atlas));
++      }
++    }
++    return list;
++  }();
++  return atlases;
++}
++
++inline const Atlas* FindMatch(uint32_t width, uint32_t height, uint32_t vk_format,
++                              const uint8_t* guest_bytes, size_t guest_size) {
++  const auto& atlases = LoadedAtlases();
++  if (atlases.empty() || !guest_bytes || !guest_size) {
++    return nullptr;
++  }
++  bool crc_ready = false;
++  uint32_t crc = 0;
++  for (const Atlas& atlas : atlases) {
++    if (atlas.width != width || atlas.height != height || atlas.vk_format != vk_format) {
++      continue;
++    }
++    if (atlas.guest_crc32) {
++      if (!crc_ready) {
++        crc = Crc32(guest_bytes, guest_size);
++        crc_ready = true;
++      }
++      if (crc != atlas.guest_crc32) {
++        continue;
++      }
++    }
++    if (!atlas.logged) {
++      atlas.logged = true;
++      REXGPU_INFO("Glyph atlas: patching {}x{} with {} cells from {}", width, height,
++                  atlas.cells.size(), atlas.path);
++    }
++    return &atlas;
++  }
++  return nullptr;
++}
++
++}  // namespace rex::gpu::glyph_atlas
+diff --git a/src/gpu/xenos/shared_memory.h b/src/gpu/xenos/shared_memory.h
+index 0000000..1111111 100644
+--- a/src/gpu/xenos/shared_memory.h
++++ b/src/gpu/xenos/shared_memory.h
+@@ -42,6 +42,10 @@
+   void SetSystemPageFlagsValidWithGPUDataWritten();
+   void InvalidateAllPages();
+ 
++  const u8* GetReadOnlyPhysical(u32 address, u32 length) const {
++    auto span = physical_memory_.GetReadOnlyPhysicalSpan({address & 0x1FFFFFFFu, length});
++    return span ? reinterpret_cast<const u8*>(span->data()) : nullptr;
++  }
+   using GlobalWatchCallback = void (*)(void* context, u32 address_first, u32 address_last,
+                                        bool invalidated_by_gpu);
+   using GlobalWatchHandle = void*;
+diff --git a/src/gpu/xenos/vulkan/texture_cache.h b/src/gpu/xenos/vulkan/texture_cache.h
+index 0000000..1111111 100644
+--- a/src/gpu/xenos/vulkan/texture_cache.h
++++ b/src/gpu/xenos/vulkan/texture_cache.h
+@@ -22,7 +22,8 @@
+ #include "gpu/xenos/vulkan/shared_memory.h"
+ #include "gpu/xenos/vulkan/texture_host_formats.h"
+ #include <rex/hash.h>
+ #include "gpu/xenos/host/vulkan/vulkan_mem_alloc.h"
++#include "gpu/xenos/host/vulkan/vulkan_upload_buffer_pool.h"
+ 
+ namespace rex::gpu::vulkan {
+ 
+@@ -395,6 +396,7 @@
+   std::vector<u64> scaled_resolve_sparse_allocated_;
+   bool scaled_resolve_last_usage_write_ = false;
+   std::pair<u64, u64> scaled_resolve_last_written_range_{0, 0};
++  std::unique_ptr<gpu::vulkan::VulkanUploadBufferPool> glyph_upload_pool_;
+ };
+ 
+ }  // namespace rex::gpu::vulkan
+diff --git a/src/gpu/xenos/vulkan/texture_cache.cpp b/src/gpu/xenos/vulkan/texture_cache.cpp
+index 0000000..1111111 100644
+--- a/src/gpu/xenos/vulkan/texture_cache.cpp
++++ b/src/gpu/xenos/vulkan/texture_cache.cpp
+@@ -23,6 +23,7 @@
+ #include <rex/platform/perf.h>
+ #include <rex/xenos/texture.h>
+ #include "gpu/xenos/texture_lacking_components.h"
++#include "gpu/xenos/glyph_atlas.h"
+ #include "gpu/xenos/vulkan/command_processor.h"
+ #include "gpu/xenos/vulkan/deferred_command_buffer.h"
+ #include "gpu/xenos/vulkan/shared_memory_descriptor.h"
+@@ -143,6 +144,7 @@
+     dfn.vkDestroyPipelineLayout(device, load_pipeline_layout_, nullptr);
+   }
+ 
++  glyph_upload_pool_.reset();
+   // Destroy all textures before VMA, which allocated their memory.
+   DestroyAllTextures(true);
+ 
+@@ -153,6 +155,9 @@
+ 
+ void VulkanTextureCache::BeginSubmission(u64 new_submission_index) {
+   TextureCache::BeginSubmission(new_submission_index);
++  if (glyph_upload_pool_) {
++    glyph_upload_pool_->Reclaim(command_processor_.GetCompletedSubmission());
++  }
+ 
+   if (!null_images_cleared_ && null_image_2d_array_ != VK_NULL_HANDLE &&
+       null_image_3d_ != VK_NULL_HANDLE) {
+@@ -1279,6 +1284,65 @@
+     copy_region.imageExtent.depth = std::max(depth >> level, UINT32_C(1));
+   }
+ 
++  if (level_first == 0 && !texture_key.scaled_resolve &&
++      texture_key.dimension == xenos::DataDimension::k2DOrStacked &&
++      !glyph_atlas::LoadedAtlases().empty()) {
++    const u8* guest_bytes =
++        GetSharedMemory().GetReadOnlyPhysical(texture_key.base_page << 12,
++                                              vulkan_texture.GetGuestBaseSize());
++    if (const glyph_atlas::Atlas* atlas =
++            glyph_atlas::FindMatch(width, height, static_cast<u32>(host_format.format),
++                                   guest_bytes, vulkan_texture.GetGuestBaseSize())) {
++      size_t total = 0;
++      u32 patch_count = 0;
++      for (const glyph_atlas::Cell& cell : atlas->cells) {
++        if (cell.mip >= level_first && cell.mip <= level_last) {
++          total += rex::RoundUpPow2(cell.data.size(), size_t(16));
++          ++patch_count;
++        }
++      }
++      if (total && patch_count) {
++        if (!glyph_upload_pool_) {
++          glyph_upload_pool_ = std::make_unique<gpu::vulkan::VulkanUploadBufferPool>(
++              command_processor_.GetVulkanDevice(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
++              std::max(gpu::GraphicsUploadBufferPool::kDefaultPageSize,
++                       static_cast<size_t>(2 * 1024 * 1024)));
++        }
++        VkBuffer patch_buffer = VK_NULL_HANDLE;
++        VkDeviceSize patch_offset = 0;
++        if (u8* mapped = glyph_upload_pool_->Request(command_processor_.GetCurrentSubmission(),
++                                                     total, 16, patch_buffer, patch_offset)) {
++          command_processor_.PushImageMemoryBarrier(
++              vulkan_texture.GetImage(), gpu::vulkan::objects::BuildSubresourceRange(),
++              VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
++              VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
++              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++              VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, false);
++          command_processor_.SubmitBarriers(true);
++          VkBufferImageCopy* patch_regions = command_buffer.CmdVkCopyBufferToImageEmplace(
++              patch_buffer, vulkan_texture.GetImage(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++              patch_count);
++          size_t at = 0;
++          u32 idx = 0;
++          for (const glyph_atlas::Cell& cell : atlas->cells) {
++            if (cell.mip < level_first || cell.mip > level_last) {
++              continue;
++            }
++            std::memcpy(mapped + at, cell.data.data(), cell.data.size());
++            VkBufferImageCopy& r = patch_regions[idx++];
++            r = {};
++            r.bufferOffset = patch_offset + at;
++            r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, cell.mip, 0, 1};
++            r.imageOffset = {static_cast<int32_t>(cell.x), static_cast<int32_t>(cell.y), 0};
++            r.imageExtent = {cell.w, cell.h, 1};
++            at += rex::RoundUpPow2(cell.data.size(), size_t(16));
++          }
++          glyph_upload_pool_->FlushWrites();
++        }
++      }
++    }
++  }
++
+   return true;
+ }
+ 
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index 0000000..1111111 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -20,6 +20,7 @@
+ #include <rex/assert.h>
+ #include <rex/platform/perf.h>
+ #include "gpu/xenos/texture_lacking_components.h"
++#include "gpu/xenos/glyph_atlas.h"
+ #include "gpu/xenos/d3d12/command_processor.h"
+ #include "gpu/xenos/d3d12/shared_memory.h"
+ #include "gpu/xenos/d3d12/texture_cache.h"
+@@ -1521,6 +1522,63 @@
+     }
+   }
+ 
++  if (level_first == 0 && !texture_key.scaled_resolve &&
++      texture_key.dimension == xenos::DataDimension::k2DOrStacked &&
++      !glyph_atlas::LoadedAtlases().empty()) {
++    const DXGI_FORMAT dxgi_format = host_layer_layout_base.Footprint.Format;
++    uint32_t vk_fmt = 0;
++    switch (dxgi_format) {
++      case DXGI_FORMAT_BC1_UNORM: vk_fmt = 131; break;
++      case DXGI_FORMAT_BC2_UNORM: vk_fmt = 135; break;
++      case DXGI_FORMAT_BC3_UNORM: vk_fmt = 137; break;
++      case DXGI_FORMAT_BC4_UNORM: vk_fmt = 139; break;
++      case DXGI_FORMAT_BC5_UNORM: vk_fmt = 141; break;
++      case DXGI_FORMAT_R8G8B8A8_UNORM: vk_fmt = 37; break;
++      case DXGI_FORMAT_B5G6R5_UNORM: vk_fmt = 16; break;
++      case DXGI_FORMAT_B5G5R5A1_UNORM: vk_fmt = 22; break;
++      case DXGI_FORMAT_B4G4R4A4_UNORM: vk_fmt = 12; break;
++      default: break;
++    }
++    const u8* guest_bytes =
++        vk_fmt ? GetSharedMemory().GetReadOnlyPhysical(texture_key.base_page << 12,
++                                                       d3d12_texture.GetGuestBaseSize())
++               : nullptr;
++    if (const glyph_atlas::Atlas* atlas =
++            glyph_atlas::FindMatch(width, height, vk_fmt, guest_bytes,
++                                   d3d12_texture.GetGuestBaseSize())) {
++      const glyph_atlas::FormatLayout layout = glyph_atlas::LayoutForVkFormat(vk_fmt);
++      auto& pool = command_processor_.GetConstantBufferPool();
++      for (const glyph_atlas::Cell& cell : atlas->cells) {
++        if (cell.mip < level_first || cell.mip > level_last || !layout.block) {
++          continue;
++        }
++        const u32 rows = cell.h / layout.block;
++        const u32 src_pitch = (cell.w / layout.block) * layout.bytes_per_block;
++        const u32 dst_pitch =
++            rex::RoundUpPow2(src_pitch, static_cast<u32>(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
++        ID3D12Resource* patch_buffer = nullptr;
++        size_t patch_offset = 0;
++        u8* mapped = pool.Request(command_processor_.GetCurrentSubmission(),
++                                  size_t(dst_pitch) * rows, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT,
++                                  &patch_buffer, &patch_offset, nullptr);
++        if (!mapped) {
++          continue;
++        }
++        for (u32 row = 0; row < rows; ++row) {
++          std::memcpy(mapped + size_t(row) * dst_pitch, cell.data.data() + size_t(row) * src_pitch,
++                      src_pitch);
++        }
++        D3D12_TEXTURE_COPY_LOCATION patch_src{};
++        patch_src.pResource = patch_buffer;
++        patch_src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++        patch_src.PlacedFootprint.Offset = patch_offset;
++        patch_src.PlacedFootprint.Footprint = {dxgi_format, cell.w, cell.h, 1, dst_pitch};
++        location_dest.SubresourceIndex = cell.mip;
++        command_list.D3DCopyTextureRegion(&location_dest, cell.x, cell.y, 0, &patch_src, nullptr);
++      }
++    }
++  }
++
+   command_processor_.ReleaseScratchGPUBuffer(copy_buffer, copy_buffer_state);
+ 
+   return true;

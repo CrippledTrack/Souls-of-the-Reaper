@@ -17,14 +17,26 @@ import { ASPECTS, HEIGHTS, dynamicFloors } from './shadow.js';
  * @property {string} [tip]
  * @property {{v: any, t: string}[]} opts
  * @property {boolean} [novals] shows no value (input or nav rows)
- * @property {'remap' | 'profiles'} [nav] the view the row opens
+ * @property {'remap' | 'profiles' | 'advanced'} [nav] the view the row opens
+ * @property {() => void} [action] custom action when activated (e.g. open a settings tab)
+ * @property {string} [display] fixed display text for an action row
  */
 
-/** @param {import('./types').Context} ctx @param {() => void} editAspect */
-export function createMainView(ctx, editAspect) {
-  const { state, caps, rules, t } = ctx;
+export const LOG_LEVELS = ['', 'off', 'error', 'warn', 'info', 'debug', 'trace'];
+
+/**
+ * @param {import('./types').Context} ctx
+ * @param {() => void} editAspect
+ * @param {(tab: import('./types').SettingsTab) => void} [openSettings]
+ */
+export function createMainView(ctx, editAspect, openSettings) {
+  const { state, settings, caps, rules, t } = ctx;
   /** @param {string[]} labels */
   const opts = labels => labels.map((text, v) => ({ v, t: text }));
+  /** @param {string} level */
+  const levelLabel = level => level === '' ? t('value.default')
+    : level === 'off' ? t('value.off')
+    : level[0].toUpperCase() + level.slice(1);
 
   /** @returns {RowDef[]} */
   function mainRows() {
@@ -79,14 +91,53 @@ export function createMainView(ctx, editAspect) {
       rows.push({ key: 'profiles', label: t('menu.manageProfiles'), nav: 'profiles', novals: true, opts: [] });
     }
     rows.push({ key: 'remap', label: t('menu.remap'), tip: t('menu.remap.tip'), nav: 'remap', novals: true, opts: [] });
+    rows.push({ key: 'advanced', label: t('menu.advanced'), tip: t('menu.advanced.tip'), nav: 'advanced', novals: true, opts: [] });
     return rows;
   }
+
+  /** @returns {RowDef[]} */
+  function advancedRows() {
+    const rawArgs = (settings.extraArgs ?? '').trim();
+    const argsSummary = rawArgs ? (rawArgs.length > 20 ? rawArgs.slice(0, 19) + '…' : rawArgs) : t('value.none');
+    return [
+      {
+        key: 'logLevel',
+        label: t('menu.logLevel'),
+        tip: t('menu.logLevel.tip'),
+        opts: LOG_LEVELS.map(v => ({ v, t: levelLabel(v) })),
+      },
+      {
+        key: 'extraArgs',
+        label: t('menu.extraArgs'),
+        tip: t('menu.extraArgs.tip'),
+        opts: [],
+        display: argsSummary,
+        action: () => openSettings?.('advanced'),
+      },
+    ];
+  }
+
+  /** @type {Record<string, { title: () => string; rows: () => RowDef[] }>} */
+  const pages = {
+    advanced: { title: () => t('menu.advanced.header'), rows: advancedRows },
+  };
+
+  /** @param {string} view */
+  const hasPage = view => Object.prototype.hasOwnProperty.call(pages, view);
+  /** @param {string} view */
+  const pageTitle = view => (hasPage(view) ? pages[view].title() : '');
+  /** @param {string} [view] */
+  const rowsFor = (view = 'main') => (view === 'main' ? mainRows() : hasPage(view) ? pages[view].rows() : []);
 
   /** @type {Record<string, any>} */
   const values = state;
   /** @param {RowDef} d */
   const effIdx = d => {
-    const value = d.key === 'renderer' ? (rules.vk() ? rules.shadowMode() : -1) : values[d.key];
+    const value = d.key === 'renderer'
+      ? (rules.vk() ? rules.shadowMode() : -1)
+      : d.key === 'logLevel'
+        ? (settings.logLevel ?? '')
+        : values[d.key];
     return Math.max(0, d.opts.findIndex(o => o.v === value));
   };
   /**
@@ -95,20 +146,25 @@ export function createMainView(ctx, editAspect) {
    * @param {string} key
    */
   function eff(key) {
-    const d = /** @type {RowDef} */ (mainRows().find(r => r.key === key));
+    const d = /** @type {RowDef} */ (mainRows().find(r => r.key === key) ?? advancedRows().find(r => r.key === key));
     return d.opts[effIdx(d)].v;
   }
   /**
    * @param {string} key
    * @param {number} dir
+   * @param {string} [view]
    */
-  function cycle(key, dir) {
-    const d = /** @type {RowDef} */ (mainRows().find(r => r.key === key)), n = d.opts.length;
+  function cycle(key, dir, view = 'main') {
+    const d = rowsFor(view).find(r => r.key === key);
+    if (!d || !d.opts.length) return;
+    const n = d.opts.length;
     const value = d.opts[(effIdx(d) + dir + n) % n].v;
     if (key === 'shadowAspect' && value === 'custom') return editAspect();
     if (key === 'renderer') {
       state.linuxRenderer = Math.max(0, value);
       if (rules.winVk() && value <= 0) state.backend = value === -1 ? 0 : 1;
+    } else if (key === 'logLevel') {
+      settings.logLevel = value;
     } else {
       values[key] = value;
     }
@@ -116,12 +172,14 @@ export function createMainView(ctx, editAspect) {
     ctx.render();
   }
 
-  function rows() {
-    if (ctx.profiles && caps.builds?.length) ctx.profiles.follow(eff('build'));
-    return mainRows().map(d => ({
-      ...d, value: d.novals ? undefined : d.opts[effIdx(d)].t,
+  /** @param {string} [view] */
+  function rows(view = 'main') {
+    if (view === 'main' && ctx.profiles && caps.builds?.length) ctx.profiles.follow(eff('build'));
+    return rowsFor(view).map(d => ({
+      ...d,
+      value: d.display !== undefined ? d.display : d.novals ? undefined : d.opts[effIdx(d)].t,
     }));
   }
 
-  return { rows, cycle, eff };
+  return { rows, cycle, eff, hasPage, pageTitle };
 }

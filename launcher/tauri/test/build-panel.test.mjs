@@ -490,3 +490,19 @@ test('Missing ld.lld blocks the combined build but allows Update alone', async (
   await tick();
   assert.deepEqual(Array.from(calls.find(c => c.command === 'start_build').args.request.variants), ['update']);
 });
+
+test('Top-right Rebuild button opens the Build panel directly and supports Force regenerate codegen', async () => {
+  const { doc, calls, click } = tauriPage({
+    responses: { check_build_tools: () => TOOLS_OK, start_build: async () => BUILDS },
+  });
+  assert.equal(doc.getElementById('buildBtn').hidden, false);
+  click(doc.getElementById('buildBtn'));
+  await tick();
+  assert.equal(doc.getElementById('buildPanel').hidden, false);
+  assert.equal(doc.getElementById('startBuild').textContent, 'Rebuild');
+  tick1(doc, doc.getElementById('optRegenerate'), true);
+  click(doc.getElementById('startBuild'));
+  await tick();
+  assert.equal(calls.find(c => c.command === 'start_build').args.request.regenerate, true);
+  assert.equal(tauriPage({ canBuild: false }).doc.getElementById('buildBtn').hidden, true);
+});

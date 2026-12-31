@@ -69,6 +69,10 @@ test('A Development build\'s first launch offers to copy the normal saves', asyn
   calls = await run('saveFresh');
   assert.deepEqual(calls.filter(c => c.command === 'prepare_saves').map(c => c.args.copy), [false]);
   assert.ok(calls.some(c => c.command === 'launch_game'));
+  calls = await run('saveNormal');
+  assert.ok(!calls.some(c => c.command === 'prepare_saves'), 'using normal saves copies nothing');
+  assert.equal(calls.find(c => c.command === 'save_settings').args.settings.userDataRootUpdateDevelopment, offer.from);
+  assert.equal(calls.find(c => c.command === 'launch_game').args.settings.userDataRootUpdateDevelopment, offer.from);
   calls = await run('saveCancel');
   assert.ok(!calls.some(c => c.command === 'prepare_saves' || c.command === 'launch_game'), 'cancel launches nothing');
   calls = await run(null, null);
