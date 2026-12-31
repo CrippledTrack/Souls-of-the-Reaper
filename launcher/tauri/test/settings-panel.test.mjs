@@ -147,3 +147,43 @@ test('Advanced plaque sub-page cycles Log Level and opens the Advanced settings 
   await tick();
   assert.equal(calls.find(c => c.command === 'launch_game').args.settings.logLevel, 'error');
 });
+
+test('PS4 assets folder and texture/cutscene toggles populate and save from Paths tab', async () => {
+  const { doc, click, calls } = tauriPage({
+    settings: { ps4Dir: '/games/ps4/d3', ps4Textures: true, ps4Cutscenes: false },
+  });
+  click(doc.getElementById('setupBtn'));
+  assert.equal(doc.getElementById('ps4Dir').value, '/games/ps4/d3');
+  assert.equal(doc.getElementById('ps4Textures').checked, true);
+  assert.equal(doc.getElementById('ps4Cutscenes').checked, false);
+  doc.getElementById('ps4Dir').value = ' /mnt/ps4/CUSA00242-app ';
+  click(doc.getElementById('ps4Cutscenes'));
+  click(doc.getElementById('saveSetup'));
+  await tick();
+  const saved = calls.find(c => c.command === 'save_settings').args.settings;
+  assert.equal(saved.ps4Dir, '/mnt/ps4/CUSA00242-app');
+  assert.equal(saved.ps4Textures, true);
+  assert.equal(saved.ps4Cutscenes, true);
+});
+
+test('Folder inputs in Paths tab browse with pick_folder and open with open_folder', async () => {
+  const { doc, click, calls } = tauriPage({
+    responses: {
+      pick_folder: () => '/picked/ps4/folder',
+      open_folder: () => null,
+    },
+  });
+  click(doc.getElementById('setupBtn'));
+  click(doc.querySelector('[data-browse="ps4Dir"]'));
+  await tick();
+  assert.equal(doc.getElementById('ps4Dir').value, '/picked/ps4/folder');
+  click(doc.querySelector('[data-open="ps4Dir"]'));
+  await tick();
+  assert.equal(calls.find(c => c.command === 'open_folder').args.path, '/picked/ps4/folder');
+  // Opening an empty input falls back to its default placeholder folder.
+  click(doc.querySelector('[data-open="gameDir"]'));
+  await tick();
+  const opened = calls.filter(c => c.command === 'open_folder');
+  assert.equal(opened.length, 2);
+  assert.ok(opened[1].args.path.length > 0);
+});

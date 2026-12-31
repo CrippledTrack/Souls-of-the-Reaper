@@ -8,6 +8,7 @@ use std::{
     process::Stdio,
     time::{Duration, Instant},
 };
+use tauri::Emitter;
 
 #[tauri::command]
 pub fn save_settings(host: tauri::State<Host>, settings: Settings) -> Result<Vec<game::Build>, Message> {
@@ -74,6 +75,98 @@ fn prepare_glyph_atlas(host: &Host, game: &std::path::Path, user: &std::path::Pa
     (!paths.is_empty()).then(|| paths.join(";"))
 }
 
+/// Returns `<game>/ps4-cache/<subdir>` when writable so Base, Update, and Development
+/// save folders share one cached index and 4 GB cutscene overlay; falls back to `<user>/ps4-<subdir>`.
+fn ps4_cache_dir(game: &std::path::Path, user: &std::path::Path, subdir: &str) -> std::path::PathBuf {
+    let shared = game.join("ps4-cache").join(subdir);
+    if fs::create_dir_all(&shared).is_ok() {
+        shared
+    } else {
+        user.join(format!("ps4-{subdir}"))
+    }
+}
+
+/// Ensures the cached PS4 higher-res texture index (`scripts/d3_ps4_textures.py`)
+/// exists and returns the `SOTR_PS4_TEXTURES` value (`<idx>|<ps4_cpks>`).
+fn prepare_ps4_textures(
+    repo: &std::path::Path,
+    game: &std::path::Path,
+    user: &std::path::Path,
+    ps4_dir: &std::path::Path,
+) -> Option<String> {
+    let script = repo.join("scripts/d3_ps4_textures.py");
+    if !script.is_file() || !game.join("CPKs").is_dir() || !ps4_dir.is_dir() {
+        return None;
+    }
+    let cache_dir = ps4_cache_dir(game, user, "textures");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let mut cmd = crate::appimage::command(python);
+    cmd.args([
+        script.as_os_str(),
+        std::ffi::OsStr::new("--x360-cpks"),
+        game.join("CPKs").as_os_str(),
+        std::ffi::OsStr::new("--ps4-dir"),
+        ps4_dir.as_os_str(),
+        std::ffi::OsStr::new("--cache-dir"),
+        cache_dir.as_os_str(),
+        std::ffi::OsStr::new("-q"),
+    ])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let spec = std::str::from_utf8(&output.stdout).ok()?.trim().to_string();
+    (!spec.is_empty()).then_some(spec)
+}
+
+/// Ensures the cached PS4 1080p cutscene overlay (`scripts/d3_ps4_cutscenes.py`)
+/// exists and returns the overlay directory for `--title.game_vfs_overlay`.
+fn prepare_ps4_cutscenes(
+    repo: &std::path::Path,
+    game: &std::path::Path,
+    user: &std::path::Path,
+    ps4_dir: &std::path::Path,
+) -> Option<String> {
+    let script = repo.join("scripts/d3_ps4_cutscenes.py");
+    let x360_cpk = game.join("CPKs/enUS_Cutscene.cpk");
+    if !script.is_file() || !x360_cpk.is_file() || !ps4_dir.is_dir() {
+        return None;
+    }
+    let overlay_dir = ps4_cache_dir(game, user, "cutscenes");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let mut cmd = crate::appimage::command(python);
+    cmd.args([
+        script.as_os_str(),
+        std::ffi::OsStr::new("--x360-cpk"),
+        x360_cpk.as_os_str(),
+        std::ffi::OsStr::new("--ps4-dir"),
+        ps4_dir.as_os_str(),
+        std::ffi::OsStr::new("--overlay-dir"),
+        overlay_dir.as_os_str(),
+        std::ffi::OsStr::new("-q"),
+    ])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let dir = std::str::from_utf8(&output.stdout).ok()?.trim().to_string();
+    (!dir.is_empty()).then_some(dir)
+}
+
 /// Validates the selected build and folders, saves the launcher choices and
 /// starts the game. Returns once the game has survived startup briefly, so an
 /// immediate failure is reported here instead of disappearing with the window.
@@ -127,7 +220,7 @@ pub async fn launch_game(
         // Keep the game on its native Xbox texture slot so the SPG2 overlay patches it cleanly.
         options.glyphs = "xbox".into();
     }
-    let args = game::launch_arguments(
+    let mut args = game::launch_arguments(
         host.platform,
         &build,
         &game,
@@ -135,11 +228,59 @@ pub async fn launch_game(
         &options,
         settings.vulkan_device,
     )?;
+    let ps4_root = settings.ps4_dir.trim();
+    let want_ps4_tex = !ps4_root.is_empty()
+        && settings.ps4_textures
+        && matches!(options.backend.as_str(), "shadow" | "compare");
+    let want_ps4_cut = !ps4_root.is_empty() && settings.ps4_cutscenes;
+    let (ps4_textures_env, ps4_cutscene_overlay) = if let Some(repo) = host.repo.clone() {
+        if want_ps4_tex || want_ps4_cut {
+            let game_c = game.clone();
+            let user_c = user.clone();
+            let ps4_path = std::path::PathBuf::from(ps4_root);
+            let win = window.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                let tex = if want_ps4_tex {
+                    let _ = win.emit("launch-status", msg!("status.ps4Textures"));
+                    prepare_ps4_textures(&repo, &game_c, &user_c, &ps4_path)
+                } else {
+                    None
+                };
+                let cut = if want_ps4_cut {
+                    let _ = win.emit("launch-status", msg!("status.ps4Cutscenes"));
+                    prepare_ps4_cutscenes(&repo, &game_c, &user_c, &ps4_path)
+                } else {
+                    None
+                };
+                (tex, cut)
+            })
+            .await
+            .unwrap_or((None, None));
+            let _ = window.emit("launch-status", msg!("status.starting"));
+            res
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+    if let Some(overlay) = ps4_cutscene_overlay {
+        if !args.iter().any(|a| a.starts_with("--title.game_vfs_overlay=")) {
+            args.push(format!("--title.game_vfs_overlay={overlay}"));
+        }
+    }
     let executable = options.executable(&build)?;
     let mut command = crate::appimage::command(executable);
-    command.env_remove("SOTR_PROFILE").env_remove("SOTR_USERNAME").env_remove("SOTR_GLYPH_ATLAS");
+    command
+        .env_remove("SOTR_PROFILE")
+        .env_remove("SOTR_USERNAME")
+        .env_remove("SOTR_GLYPH_ATLAS")
+        .env_remove("SOTR_PS4_TEXTURES");
     if let Some(atlas) = glyph_atlas {
         command.env("SOTR_GLYPH_ATLAS", atlas);
+    }
+    if let Some(ps4_tex) = ps4_textures_env {
+        command.env("SOTR_PS4_TEXTURES", ps4_tex);
     }
     if game::system_link_instance().is_none() {
         if settings.profile == "ingame" {

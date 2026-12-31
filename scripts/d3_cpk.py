@@ -77,6 +77,8 @@ class Archive:
         for i, offset in enumerate(offsets):
             end = data.index(b"\0", pos + offset)
             self.names[data[pos + offset:end].decode("latin-1")] = i
+        self._sector_cache = {}
+        self._sector_order = []
 
     def close(self):
         self.file.close()
@@ -88,6 +90,9 @@ class Archive:
         self.close()
 
     def _sector(self, index):
+        cached = self._sector_cache.get(index)
+        if cached is not None:
+            return cached
         self.file.seek(self.first + index * self.sector_size)
         blob = self.file.read(self.sector_size)
         out = bytearray()
@@ -103,10 +108,17 @@ class Archive:
             chunk = zlib.decompressobj().decompress(data)
             out += chunk.ljust(size, b"\0")[:size] if size else chunk
             pos += 6 + (stored & 0x7FFF)
-        return out
+        result = bytes(out)
+        self._sector_cache[index] = result
+        self._sector_order.append(index)
+        if len(self._sector_order) > 8:
+            del self._sector_cache[self._sector_order.pop(0)]
+        return result
 
-    def read(self, name):
+    def read(self, name, max_bytes=None):
         _, size, index = self.entries[self.names[name]]
+        if max_bytes is not None and max_bytes < size:
+            size = max_bytes
         offset = self.locations[index]
         sector = self.ds2cs[offset // self.sector_size]
         while sector > 0 and self.cs2do[sector] > offset:

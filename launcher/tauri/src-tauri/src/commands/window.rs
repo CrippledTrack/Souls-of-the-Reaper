@@ -24,6 +24,57 @@ pub async fn pick_file(app: tauri::AppHandle, kind: String) -> Result<Option<Str
         .map(|p| p.display().to_string()))
 }
 
+/// Native folder picker for the Launch settings panel; None when dismissed.
+#[tauri::command]
+pub async fn pick_folder(
+    app: tauri::AppHandle,
+    title: String,
+    initial: Option<String>,
+) -> Result<Option<String>, Message> {
+    let mut dialog = app.dialog().file().set_title(title);
+    if let Some(dir) = initial.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let path = std::path::Path::new(dir);
+        if path.is_dir() {
+            dialog = dialog.set_directory(path);
+        }
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_folder())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.display().to_string()))
+}
+
+/// Opens an existing local folder in the OS file manager.
+#[tauri::command]
+pub fn open_folder(path: String) -> Result<(), Message> {
+    let trimmed = path.trim();
+    let dir = std::path::Path::new(trimmed);
+    if trimmed.is_empty() || !dir.is_dir() {
+        return Err(msg!("err.window.folderMissing", folder = trimmed));
+    }
+    let mut command = if cfg!(target_os = "windows") {
+        crate::appimage::command("explorer")
+    } else if cfg!(target_os = "macos") {
+        crate::appimage::command("open")
+    } else {
+        crate::appimage::command("xdg-open")
+    };
+    command
+        .arg(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|mut child| {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
+        .map_err(|e| msg!("err.window.openFolder", detail = e))
+}
+
 /// Opens a page link in the default browser. A Tauri webview ignores
 /// target="_blank", so the page asks here.
 #[tauri::command]
@@ -93,5 +144,14 @@ mod tests {
         assert!(!is_external_url("https://example.com/a b"));
         assert!(!is_external_url("https://example.com/\"&calc.exe"));
         assert!(!is_external_url("https://example.com/a|b"));
+    }
+
+    #[test]
+    fn open_folder_rejects_missing_or_empty_paths() {
+        assert_eq!(open_folder(String::new()).unwrap_err().key, "err.window.folderMissing");
+        assert_eq!(
+            open_folder("/nonexistent/sotr/folder/path".into()).unwrap_err().key,
+            "err.window.folderMissing"
+        );
     }
 }

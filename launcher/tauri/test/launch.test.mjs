@@ -87,3 +87,23 @@ test('Normal builds launch without asking about saves', async () => {
   assert.ok(!calls.some(c => c.command === 'development_saves'));
   assert.ok(calls.some(c => c.command === 'launch_game'));
 });
+
+test('Launch status events update the status line under Play', async () => {
+  let finish;
+  const { doc, click, emit } = tauriPage({
+    responses: {
+      launch_game: () => new Promise(resolve => { finish = resolve; }),
+    },
+  });
+  click(doc.getElementById('playBtn'));
+  await tick();
+  assert.equal(doc.getElementById('launchStatus').textContent, 'Starting game…');
+  emit('launch-status', { key: 'status.ps4Textures' });
+  await tick();
+  assert.ok(doc.getElementById('launchStatus').textContent.includes('PS4 texture index'));
+  emit('launch-status', { key: 'status.ps4Cutscenes' });
+  await tick();
+  assert.ok(doc.getElementById('launchStatus').textContent.includes('PS4 cutscenes'));
+  finish();
+  await tick();
+});

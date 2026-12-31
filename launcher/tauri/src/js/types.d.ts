@@ -71,6 +71,9 @@ export interface Settings {
   videoDriver?: string;
   logLevel?: string;
   extraArgs?: string;
+  ps4Dir?: string;
+  ps4Textures?: boolean;
+  ps4Cutscenes?: boolean;
   buildIso?: string;
   buildTitleUpdate?: string;
   buildCmake?: string;
@@ -207,6 +210,8 @@ export interface Commands {
   install_tools: { args: { cmake: string; channel?: string }; result: ToolReport | null };
   cancel_build: { args: undefined; result: void };
   pick_file: { args: { kind: string }; result: string | null };
+  pick_folder: { args: { title: string; initial?: string }; result: string | null };
+  open_folder: { args: { path: string }; result: void };
   open_external: { args: { url: string }; result: void };
   window_action: { args: { action: string }; result: void };
   development_saves: { args: { settings: Settings; build: string }; result: { from: string; to: string } | null };

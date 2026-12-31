@@ -17,7 +17,7 @@
   import AspectDialog from './components/AspectDialog.svelte';
   import { createProfiles } from './js/profiles.js';
   import { createRules, createState, migrateFps, uiState } from './js/state.js';
-  import type { Context, Settings, Caps } from './js/types';
+  import type { Context, HostText, Settings, Caps } from './js/types';
 
   const caps: Caps = Object.assign({ platform: 'windows', builds: [], defaults: {}, canBuild: false }, window.LAUNCHER_CAPS);
   const settings: Settings = window.LAUNCHER_SETTINGS ?? {
@@ -155,7 +155,14 @@
       }
       if (!await prepareSaves(options.build)) { status = ''; return; }
       status = t('status.starting');
-      await host.invoke('launch_game', { settings, options });
+      const unlisten = await host.listen('launch-status', ({ payload }) => {
+        status = ctx.describe(payload as HostText);
+      });
+      try {
+        await host.invoke('launch_game', { settings, options });
+      } finally {
+        unlisten();
+      }
     } catch (error) { status = ctx.describe(error); }
     finally { launching = false; }
   }

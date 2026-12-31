@@ -7,6 +7,8 @@ import pathlib
 import subprocess
 
 import d3_glyphs
+import d3_ps4_cutscenes
+import d3_ps4_textures
 from title_updates import DISC_SHA256, USA_UPDATE_SHA256, update_layout
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -103,6 +105,10 @@ def main():
                         help="Override the user data directory (the update build uses a separate default)")
     parser.add_argument("--button-glyphs", choices=sorted(["xbox", *d3_glyphs.STYLES]),
                         help="Overlay button icons via .spg texture patching (ps4, ps3, xb1, or xbox)")
+    parser.add_argument("--ps4-textures", type=pathlib.Path,
+                        help="Shadow only: path to base PS4 Diablo III directory or CPKs/ for higher-res textures")
+    parser.add_argument("--ps4-cutscenes", type=pathlib.Path,
+                        help="Path to base PS4 Diablo III directory or CPKs/ to overlay 1080p .ogv cutscenes")
     args, extra = parser.parse_known_args()
     removed = {"--legacy-sdk", "--probe", "--render-smoke", "--profile", "--player-profile",
                "--username", "--import-ps3-save"}
@@ -175,6 +181,31 @@ def main():
             env["SOTR_GLYPH_ATLAS"] = ";".join(str(p) for p in glyph_paths)
         except (OSError, ValueError) as error:
             parser.exit(1, f"Cannot prepare {args.button_glyphs} button glyphs: {error}\n")
+    def _ps4_cache_root(subdir: str) -> pathlib.Path:
+        candidate = game / "ps4-cache" / subdir
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
+        except OSError:
+            return args.state_dir / f"ps4-{subdir}"
+
+    if args.ps4_textures:
+        if not args.shadow:
+            parser.error("--ps4-textures requires --shadow or --shadow-side-by-side")
+        try:
+            idx_path, ps4_cpks = d3_ps4_textures.ensure_index(
+                game / "CPKs", args.ps4_textures, _ps4_cache_root("textures"))
+            env["SOTR_PS4_TEXTURES"] = f"{idx_path}|{ps4_cpks}"
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Cannot prepare PS4 texture index: {error}\n")
+    if args.ps4_cutscenes:
+        try:
+            overlay = d3_ps4_cutscenes.ensure_overlay(
+                game / "CPKs", args.ps4_cutscenes, _ps4_cache_root("cutscenes"))
+            if not any(arg.split("=", 1)[0] == "--title.game_vfs_overlay" for arg in extra):
+                command.append(f"--title.game_vfs_overlay={overlay}")
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Cannot prepare PS4 cutscene overlay: {error}\n")
     try:
         raise SystemExit(subprocess.run(command, cwd=ROOT, env=env).returncode)
     except KeyboardInterrupt:

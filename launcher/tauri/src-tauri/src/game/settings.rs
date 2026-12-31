@@ -31,6 +31,10 @@ pub struct Settings {
     pub log_level: String,
     /// Extra command-line arguments appended to the game launch command.
     pub extra_args: String,
+    /// Optional base PS4 Diablo III folder (or CPKs/) for higher-res textures and 1080p cutscenes.
+    pub ps4_dir: String,
+    pub ps4_textures: bool,
+    pub ps4_cutscenes: bool,
     /// Last inputs of the Build panel (scripts/build_client.py).
     pub build_iso: String,
     pub build_title_update: String,
@@ -53,6 +57,9 @@ impl Default for Settings {
             video_driver: String::new(),
             log_level: String::new(),
             extra_args: String::new(),
+            ps4_dir: String::new(),
+            ps4_textures: false,
+            ps4_cutscenes: false,
             build_iso: String::new(),
             build_title_update: String::new(),
             build_cmake: String::new(),

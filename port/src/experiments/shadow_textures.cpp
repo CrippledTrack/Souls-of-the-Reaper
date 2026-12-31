@@ -5,6 +5,7 @@
 // Each distinct texture gets an id once; the renderer uploads it and indexes it bindlessly.
 #include "shadow_textures.h"
 #include "glyph_atlas.h"
+#include "ps4_textures.h"
 
 #include "stock/settings.h"
 
@@ -318,14 +319,22 @@ uint16_t TextureCache::FindOrDecode(const uint8_t *base, const uint32_t fetch[6]
             (tiled ? size_t(TiledOffset2D(0, int32_t(blocks_h - 1), pitch_blocks, bpb_log2)) +
                          size_t(pitch_blocks) * 32 * bpb
                    : size_t(row_pitch) * blocks_h);
-  // Small textures, and any texture seen changing in place (cutscene video frames, whose
-  // letterbox bars and slow pans defeat a sparse sample), are hashed whole: the game edits
-  // some in place (the font atlas gains glyphs over time). Other large ones are sampled at
-  // 256 points.
+  // Small textures (including the font atlas, which gains single glyphs in place) are hashed
+  // whole. Large dynamic textures (e.g. 1080p cutscene video frames, 2-8 MiB) use a dense
+  // strided sample (64 KiB across 1,024 points) so slow pans and letterbox bars are caught
+  // without hashing multi-megabyte frames 60 times a second. Large static textures use 256 points.
   const auto live_entry = live_.find(identity_key);
   const bool dynamic = live_entry != live_.end() && live_entry->second.dynamic;
-  if (span <= kFullHashBytes || dynamic) {
+  if (span <= kFullHashBytes) {
     key = HashBytes(source, span, key);
+  } else if (dynamic) {
+    constexpr uint32_t kDynamicSamples = 1024;
+    constexpr size_t kDynamicChunk = 64;
+    const size_t stride = span / kDynamicSamples;
+    for (uint32_t i = 0; i < kDynamicSamples; ++i) {
+      const size_t at = stride * i;
+      key = HashBytes(source + at, std::min<size_t>(kDynamicChunk, span - at), key);
+    }
   } else {
     constexpr uint32_t kSamples = 256;
     for (uint32_t i = 0; i < kSamples; ++i) {
@@ -373,81 +382,106 @@ uint16_t TextureCache::FindOrDecode(const uint8_t *base, const uint32_t fetch[6]
   upload.depth = depth;
   upload.format = info.format;
   upload.swizzle = (fetch[3] >> 1) & 0xFFF;
-  upload.data.resize(size_t(blocks_w) * blocks_h * depth * layers * bpb);
-  for (uint32_t z = 0; z < depth * layers; ++z)
-    for (uint32_t by = 0; by < blocks_h; ++by)
-      for (uint32_t bx = 0; bx < blocks_w; ++bx) {
-        uint8_t *to = &upload.data[((size_t(z) * blocks_h + by) * blocks_w + bx) * bpb];
-        std::memcpy(to, source + offset(bx, by, z), bpb);
-        Swap(to, bpb, endian);
+  const size_t guest_base_bytes =
+      tiled ? ((size_t((blocks_w + 31) & ~31u) * ((blocks_h + 31) & ~31u) * bpb + 4095) & ~size_t(4095))
+            : size_t(blocks_w) * blocks_h * bpb;
+  bool swapped_ps4 = false;
+  if (!volume && !cube && !live.dynamic && tiled && info.block == 4 && (bpb == 8 || bpb == 16)) {
+    uint8_t bc_override = 0;
+    swapped_ps4 = d3::ps4tex::SwapTexture(width, height, bpb, source, guest_base_bytes,
+                                          upload.width, upload.height, upload.levels, bc_override,
+                                          upload.level_offsets, upload.data);
+    if (swapped_ps4) {
+      static bool logged_ps4_active = false;
+      if (!logged_ps4_active) {
+        logged_ps4_active = true;
+        REXLOG_INFO("shadow_renderer: PS4 texture swapping active ({} indexed)",
+                    d3::ps4tex::EntryCount());
       }
-  // Mip levels (2D): from mip_address, laid out as levels of a power-of-two texture with
-  // 32x32-block-aligned pitch and height and 4 KiB-aligned level strides (linear rows 256-byte
-  // aligned). From the packed level on, all levels share the packed tail tile at their
-  // PackedMipOffset positions. From ReXGlue's GetGuestTextureLayout.
-  const uint32_t mip_physical = fetch[5] & 0xFFFFF000u;
-  uint32_t max_level = 0;
-  if (!volume && mip_physical)
-    max_level = std::min((fetch[4] >> 6) & 0xF, Log2Floor(std::max(width, height)));
-  const uint8_t *mip_source = base + (0xA0000000u | (mip_physical & 0x1FFFFFFFu));
-  size_t level_start = 0;  // byte offset of the current storage level from mip_address
-  for (uint32_t level = 1; level <= max_level; ++level) {
-    const uint32_t stored = std::min(level, packed_level);  // storage level
-    if (level > 1 && level <= packed_level) {
-      // Advance past the previous level.
-      const uint32_t prev = level - 1;
-      const uint32_t prev_pitch =
-          ((std::max(NextPow2(width) >> prev, 1u) + info.block - 1) / info.block + 31) & ~31u;
-      const uint32_t prev_rows =
-          ((std::max(NextPow2(height) >> prev, 1u) + info.block - 1) / info.block + 31) & ~31u;
-      size_t prev_row_bytes = size_t(prev_pitch) * bpb;
-      if (!tiled)
-        prev_row_bytes = (prev_row_bytes + 255) & ~size_t(255);
-      level_start += ((prev_row_bytes * prev_rows + 4095) & ~size_t(4095)) * layers;
+      if (bc_override == 1)
+        upload.format = TextureFormat::kBC1;
+      else if (bc_override == 2)
+        upload.format = TextureFormat::kBC2;
+      else if (bc_override == 3)
+        upload.format = TextureFormat::kBC3;
+      REXLOG_DEBUG("shadow_renderer: swapped PS4 texture {}x{} -> {}x{} ({} mips, id {})", width,
+                   height, upload.width, upload.height, upload.levels, upload.id);
     }
-    const uint32_t level_pitch =
-        ((std::max(NextPow2(width) >> stored, 1u) + info.block - 1) / info.block + 31) & ~31u;
-    size_t level_row_bytes = size_t(level_pitch) * bpb;
-    if (!tiled)
-      level_row_bytes = (level_row_bytes + 255) & ~size_t(255);
-    uint32_t off_x = 0, off_y = 0;
-    if (level >= packed_level) {
-      PackedMipOffset(width, height, level, off_x, off_y);
-      off_x /= info.block;
-      off_y /= info.block;
-    }
-    const uint32_t level_w = (std::max(width >> level, 1u) + info.block - 1) / info.block;
-    const uint32_t level_h = (std::max(height >> level, 1u) + info.block - 1) / info.block;
-    const uint32_t level_rows =
-        ((std::max(NextPow2(height) >> stored, 1u) + info.block - 1) / info.block + 31) & ~31u;
-    const size_t level_face_pitch = (level_row_bytes * level_rows + 4095) & ~size_t(4095);
-    upload.level_offsets.push_back(uint32_t(upload.data.size()));
-    const size_t at = upload.data.size();
-    upload.data.resize(at + size_t(level_w) * level_h * layers * bpb);
-    for (uint32_t face = 0; face < layers; ++face) {
-      const uint8_t *level_source = mip_source + level_start + face * level_face_pitch;
-      const size_t face_at = at + size_t(face) * level_w * level_h * bpb;
-      for (uint32_t by = 0; by < level_h; ++by)
-        for (uint32_t bx = 0; bx < level_w; ++bx) {
-          const uint32_t x = bx + off_x, y = by + off_y;
-          const size_t from =
-              tiled ? size_t(TiledOffset2D(int32_t(x), int32_t(y), level_pitch, bpb_log2))
-                    : size_t(y) * level_row_bytes + size_t(x) * bpb;
-          uint8_t *to = &upload.data[face_at + (size_t(by) * level_w + bx) * bpb];
-          std::memcpy(to, level_source + from, bpb);
+  }
+  if (!swapped_ps4) {
+    upload.data.resize(size_t(blocks_w) * blocks_h * depth * layers * bpb);
+    for (uint32_t z = 0; z < depth * layers; ++z)
+      for (uint32_t by = 0; by < blocks_h; ++by)
+        for (uint32_t bx = 0; bx < blocks_w; ++bx) {
+          uint8_t *to = &upload.data[((size_t(z) * blocks_h + by) * blocks_w + bx) * bpb];
+          std::memcpy(to, source + offset(bx, by, z), bpb);
           Swap(to, bpb, endian);
         }
+    // Mip levels (2D): from mip_address, laid out as levels of a power-of-two texture with
+    // 32x32-block-aligned pitch and height and 4 KiB-aligned level strides (linear rows 256-byte
+    // aligned). From the packed level on, all levels share the packed tail tile at their
+    // PackedMipOffset positions. From ReXGlue's GetGuestTextureLayout.
+    const uint32_t mip_physical = fetch[5] & 0xFFFFF000u;
+    uint32_t max_level = 0;
+    if (!volume && mip_physical)
+      max_level = std::min((fetch[4] >> 6) & 0xF, Log2Floor(std::max(width, height)));
+    const uint8_t *mip_source = base + (0xA0000000u | (mip_physical & 0x1FFFFFFFu));
+    size_t level_start = 0;  // byte offset of the current storage level from mip_address
+    for (uint32_t level = 1; level <= max_level; ++level) {
+      const uint32_t stored = std::min(level, packed_level);  // storage level
+      if (level > 1 && level <= packed_level) {
+        // Advance past the previous level.
+        const uint32_t prev = level - 1;
+        const uint32_t prev_pitch =
+            ((std::max(NextPow2(width) >> prev, 1u) + info.block - 1) / info.block + 31) & ~31u;
+        const uint32_t prev_rows =
+            ((std::max(NextPow2(height) >> prev, 1u) + info.block - 1) / info.block + 31) & ~31u;
+        size_t prev_row_bytes = size_t(prev_pitch) * bpb;
+        if (!tiled)
+          prev_row_bytes = (prev_row_bytes + 255) & ~size_t(255);
+        level_start += ((prev_row_bytes * prev_rows + 4095) & ~size_t(4095)) * layers;
+      }
+      const uint32_t level_pitch =
+          ((std::max(NextPow2(width) >> stored, 1u) + info.block - 1) / info.block + 31) & ~31u;
+      size_t level_row_bytes = size_t(level_pitch) * bpb;
+      if (!tiled)
+        level_row_bytes = (level_row_bytes + 255) & ~size_t(255);
+      uint32_t off_x = 0, off_y = 0;
+      if (level >= packed_level) {
+        PackedMipOffset(width, height, level, off_x, off_y);
+        off_x /= info.block;
+        off_y /= info.block;
+      }
+      const uint32_t level_w = (std::max(width >> level, 1u) + info.block - 1) / info.block;
+      const uint32_t level_h = (std::max(height >> level, 1u) + info.block - 1) / info.block;
+      const uint32_t level_rows =
+          ((std::max(NextPow2(height) >> stored, 1u) + info.block - 1) / info.block + 31) & ~31u;
+      const size_t level_face_pitch = (level_row_bytes * level_rows + 4095) & ~size_t(4095);
+      upload.level_offsets.push_back(uint32_t(upload.data.size()));
+      const size_t at = upload.data.size();
+      upload.data.resize(at + size_t(level_w) * level_h * layers * bpb);
+      for (uint32_t face = 0; face < layers; ++face) {
+        const uint8_t *level_source = mip_source + level_start + face * level_face_pitch;
+        const size_t face_at = at + size_t(face) * level_w * level_h * bpb;
+        for (uint32_t by = 0; by < level_h; ++by)
+          for (uint32_t bx = 0; bx < level_w; ++bx) {
+            const uint32_t x = bx + off_x, y = by + off_y;
+            const size_t from =
+                tiled ? size_t(TiledOffset2D(int32_t(x), int32_t(y), level_pitch, bpb_log2))
+                      : size_t(y) * level_row_bytes + size_t(x) * bpb;
+            uint8_t *to = &upload.data[face_at + (size_t(by) * level_w + bx) * bpb];
+            std::memcpy(to, level_source + from, bpb);
+            Swap(to, bpb, endian);
+          }
+      }
+      upload.levels = level + 1;
     }
-    upload.levels = level + 1;
-  }
-  if (!volume && !cube) {
-    const uint32_t vk_fmt = VkFormatFor(upload.format);
-    const size_t guest_base_bytes =
-        tiled ? ((size_t((blocks_w + 31) & ~31u) * ((blocks_h + 31) & ~31u) * bpb + 4095) & ~size_t(4095))
-              : size_t(blocks_w) * blocks_h * bpb;
-    if (vk_fmt && d3::glyphs::PatchLinear(width, height, vk_fmt, source, guest_base_bytes,
-                                          upload.level_offsets, upload.data, upload.levels)) {
-      REXLOG_INFO("shadow_renderer: patched glyph atlas {}x{} (id {})", width, height, upload.id);
+    if (!volume && !cube) {
+      const uint32_t vk_fmt = VkFormatFor(upload.format);
+      if (vk_fmt && d3::glyphs::PatchLinear(width, height, vk_fmt, source, guest_base_bytes,
+                                            upload.level_offsets, upload.data, upload.levels)) {
+        REXLOG_INFO("shadow_renderer: patched glyph atlas {}x{} (id {})", width, height, upload.id);
+      }
     }
   }
   if (volume)

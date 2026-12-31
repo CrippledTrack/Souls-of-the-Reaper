@@ -151,6 +151,8 @@ fn main() {
             build::check_build_tools,
             build::install_tools,
             window::pick_file,
+            window::pick_folder,
+            window::open_folder,
             window::open_external,
             window::window_action,
             saves::development_saves,
